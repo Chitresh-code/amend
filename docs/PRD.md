@@ -1447,6 +1447,8 @@ Returns:
 }
 ```
 
+Requires `model_provider`/`model_id` query parameters, following the same `model_required` `400` and uncredentialed-provider `424` rules as `POST /v1/query` (§70.1/§70.2): `semantic_changes` needs a model call to classify *why* a modified clause differs, the same category of stage as query understanding/answer generation. Clause alignment between the two documents is by `clause_number` (deterministic, no fuzzy matching); `moved` (§29's separate change class for a clause relocated without a number or text change) is not implemented, since this version has no positional signal for clause identity beyond `clause_number`. See ADR 0006 for the alignment algorithm, entry shapes, and the rest of this first version's scope.
+
 ---
 
 # 41. Health API
