@@ -122,6 +122,51 @@ def test_get_clause_lists_references_in_both_directions(client, seed_user, db_co
     ]
 
 
+def test_get_clause_lineage_requires_auth(client):
+    resp = client.get("/v1/clauses/rbi:clause-doc-1:0000/lineage")
+    assert resp.status_code == 401
+
+
+def test_get_clause_lineage_returns_404_for_unknown_clause(client, seed_user):
+    headers = _login(client, seed_user)
+    resp = client.get("/v1/clauses/does-not-exist/lineage", headers=headers)
+    assert resp.status_code == 404
+
+
+def test_get_clause_lineage_resolves_containing_documents_chain(
+    client, seed_user, db_conn, neo4j_driver
+):
+    headers = _login(client, seed_user)
+    _seed_clauses(db_conn)
+    with neo4j_driver.session() as session:
+        session.run(
+            "MERGE (r:Regulator {name: 'RBI'}) "
+            "MERGE (old:Document {document_id: 'rbi:clause-doc-1'}) "
+            "SET old.title = 'RBI doc', old.document_type = 'master_direction', "
+            "    old.reference_number = 'RBI/2023-24/1' "
+            "MERGE (new:Document {document_id: 'rbi:clause-doc-2'}) "
+            "SET new.title = 'RBI newer doc', new.document_type = 'master_direction', "
+            "    new.reference_number = 'RBI/2024-25/1' "
+            "MERGE (r)-[:ISSUES]->(old) "
+            "MERGE (r)-[:ISSUES]->(new) "
+            "MERGE (new)-[rel:SUPERSEDES]->(old) SET rel.confidence = 0.9"
+        )
+
+    resp = client.get("/v1/clauses/rbi:clause-doc-1:0000/lineage", headers=headers)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert {n["document_id"] for n in body["nodes"]} == {"rbi:clause-doc-1", "rbi:clause-doc-2"}
+    assert body["edges"] == [
+        {
+            "source_document_id": "rbi:clause-doc-2",
+            "target_document_id": "rbi:clause-doc-1",
+            "relationship_type": "SUPERSEDES",
+            "confidence": 0.9,
+        }
+    ]
+
+
 def test_get_clause_marks_status_superseded_when_document_superseded(
     client, seed_user, db_conn, neo4j_driver
 ):

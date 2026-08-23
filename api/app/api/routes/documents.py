@@ -6,8 +6,10 @@ from psycopg import AsyncConnection
 from app.api.dependencies import AuthenticatedCaller, get_current_caller
 from app.db import get_connection
 from app.graph.db import get_async_driver
+from app.retrieval.lineage import resolve_document_lineage
 from app.retrieval.supersession import resolve_supersession
 from app.schemas.documents import ClauseNode, DocumentResponse
+from app.schemas.lineage import LineageEdge, LineageNode, LineageResponse
 from app.schemas.search import SupersessionNotice
 
 router = APIRouter(prefix="/v1/documents", tags=["documents"])
@@ -87,4 +89,42 @@ async def get_document(
             for n in notices
         ],
         clauses=_build_clause_tree(clause_rows),
+    )
+
+
+@router.get("/{document_id}/lineage", response_model=LineageResponse)
+async def get_document_lineage(
+    document_id: str,
+    _: AuthenticatedCaller = Depends(get_current_caller),
+    conn: AsyncConnection = Depends(get_connection),
+) -> LineageResponse:
+    exists = await (
+        await conn.execute("SELECT 1 FROM documents WHERE document_id = %s", (document_id,))
+    ).fetchone()
+    if exists is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    lineage = await resolve_document_lineage(get_async_driver(), document_id)
+
+    return LineageResponse(
+        nodes=[
+            LineageNode(
+                document_id=n.document_id,
+                document_title=n.document_title,
+                regulator=n.regulator,
+                reference_number=n.reference_number,
+                document_type=n.document_type,
+                status=n.status,
+            )
+            for n in lineage.nodes
+        ],
+        edges=[
+            LineageEdge(
+                source_document_id=e.source_document_id,
+                target_document_id=e.target_document_id,
+                relationship_type=e.relationship_type,
+                confidence=e.confidence,
+            )
+            for e in lineage.edges
+        ],
     )

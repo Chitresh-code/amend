@@ -93,3 +93,105 @@ def test_get_document_marks_status_superseded(client, seed_user, db_conn, neo4j_
             "confidence": 0.9,
         }
     ]
+
+
+def _seed_lineage_chain(db_conn, neo4j_driver) -> None:
+    db_conn.execute(
+        """
+        INSERT INTO documents
+            (document_id, regulator, document_type, title, reference_number,
+             publication_date, source_url, source_checksum, retrieved_at,
+             parser_version, ingestion_version)
+        VALUES
+            ('rbi:lineage-a', 'RBI', 'circular', 'Original circular', 'RBI/A',
+             '2015-01-01', 'https://rbi.org.in/a.pdf', 'a', %(now)s, '1.0.0', '1.0.0'),
+            ('rbi:lineage-b', 'RBI', 'circular', 'Amending circular', 'RBI/B',
+             '2020-01-01', 'https://rbi.org.in/b.pdf', 'b', %(now)s, '1.0.0', '1.0.0'),
+            ('rbi:lineage-c', 'RBI', 'master_direction', 'Current consolidated publication',
+             'RBI/C', '2023-01-01', 'https://rbi.org.in/c.pdf', 'c', %(now)s, '1.0.0', '1.0.0')
+        """,
+        {"now": datetime.now(UTC)},
+    )
+    with neo4j_driver.session() as session:
+        session.run(
+            "MERGE (r:Regulator {name: 'RBI'}) "
+            "MERGE (a:Document {document_id: 'rbi:lineage-a'}) "
+            "SET a.title = 'Original circular', a.document_type = 'circular', "
+            "    a.reference_number = 'RBI/A' "
+            "MERGE (b:Document {document_id: 'rbi:lineage-b'}) "
+            "SET b.title = 'Amending circular', b.document_type = 'circular', "
+            "    b.reference_number = 'RBI/B' "
+            "MERGE (c:Document {document_id: 'rbi:lineage-c'}) "
+            "SET c.title = 'Current consolidated publication', "
+            "    c.document_type = 'master_direction', c.reference_number = 'RBI/C' "
+            "MERGE (r)-[:ISSUES]->(a) "
+            "MERGE (r)-[:ISSUES]->(b) "
+            "MERGE (r)-[:ISSUES]->(c) "
+            "MERGE (b)-[rb:SUPERSEDES]->(a) SET rb.confidence = 0.9 "
+            "MERGE (c)-[rc:SUPERSEDES]->(b) SET rc.confidence = 0.85"
+        )
+
+
+def test_get_document_lineage_requires_auth(client):
+    resp = client.get("/v1/documents/rbi:lineage-a/lineage")
+    assert resp.status_code == 401
+
+
+def test_get_document_lineage_returns_404_for_unknown_document(client, seed_user):
+    headers = _login(client, seed_user)
+    resp = client.get("/v1/documents/does-not-exist/lineage", headers=headers)
+    assert resp.status_code == 404
+
+
+def test_get_document_lineage_returns_full_chain_from_any_member(
+    client, seed_user, db_conn, neo4j_driver
+):
+    headers = _login(client, seed_user)
+    _seed_lineage_chain(db_conn, neo4j_driver)
+
+    resp = client.get("/v1/documents/rbi:lineage-a/lineage", headers=headers)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert {n["document_id"] for n in body["nodes"]} == {
+        "rbi:lineage-a",
+        "rbi:lineage-b",
+        "rbi:lineage-c",
+    }
+    status_by_id = {n["document_id"]: n["status"] for n in body["nodes"]}
+    assert status_by_id == {
+        "rbi:lineage-a": "superseded",
+        "rbi:lineage-b": "superseded",
+        "rbi:lineage-c": "active",
+    }
+    edge_pairs = {
+        (e["source_document_id"], e["target_document_id"], e["relationship_type"])
+        for e in body["edges"]
+    }
+    assert edge_pairs == {
+        ("rbi:lineage-b", "rbi:lineage-a", "SUPERSEDES"),
+        ("rbi:lineage-c", "rbi:lineage-b", "SUPERSEDES"),
+    }
+
+
+def test_get_document_lineage_returns_single_node_when_isolated(
+    client, seed_user, db_conn, neo4j_driver
+):
+    headers = _login(client, seed_user)
+    _seed_document(db_conn)
+    with neo4j_driver.session() as session:
+        session.run(
+            "MERGE (r:Regulator {name: 'RBI'}) "
+            "MERGE (d:Document {document_id: 'rbi:doc-1'}) "
+            "SET d.title = 'RBI doc', d.document_type = 'master_direction', "
+            "    d.reference_number = 'RBI/2023-24/1' "
+            "MERGE (r)-[:ISSUES]->(d)"
+        )
+
+    resp = client.get("/v1/documents/rbi:doc-1/lineage", headers=headers)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [n["document_id"] for n in body["nodes"]] == ["rbi:doc-1"]
+    assert body["nodes"][0]["status"] == "active"
+    assert body["edges"] == []
