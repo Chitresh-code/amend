@@ -93,6 +93,7 @@ async def search(
             top_k=body.top_k,
             regulator=body.regulator,
             document_type=body.document_type,
+            as_of_date=body.as_of_date,
         )
     except RetrievalError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

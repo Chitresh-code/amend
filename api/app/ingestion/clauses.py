@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass, field
+from datetime import date
 
 from app.ingestion.parser import ParsedPage
 
@@ -36,6 +37,7 @@ class ClauseRecord:
     heading: str | None
     text: str
     page_number: int
+    effective_from: date | None = None
 
 
 def _depth(clause_number: str) -> int:

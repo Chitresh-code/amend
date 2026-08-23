@@ -73,6 +73,38 @@ def test_write_document_graph_creates_nodes_and_relationships(neo4j_driver):
         assert clause["status"] == "active"
 
 
+def test_write_document_graph_writes_clause_effective_from(neo4j_driver):
+    clauses = [
+        ClauseRecord(
+            clause_id="rbi:test-eff#0",
+            clause_number="1",
+            heading="Timelines",
+            text="with effect from May 22, 2020, the deadline is extended.",
+            page_number=1,
+            effective_from=date(2020, 5, 22),
+        ),
+        ClauseRecord(
+            clause_id="rbi:test-eff#1",
+            clause_number="2",
+            heading="Scope",
+            text="No date here.",
+            page_number=1,
+        ),
+    ]
+    _write(neo4j_driver, "rbi:test-eff", clauses)
+
+    with neo4j_driver.session() as session:
+        with_date = session.run(
+            "MATCH (c:Clause {clause_id: 'rbi:test-eff#0'}) RETURN c.effective_from AS v"
+        ).single()
+        assert with_date["v"] == "2020-05-22"
+
+        without_date = session.run(
+            "MATCH (c:Clause {clause_id: 'rbi:test-eff#1'}) RETURN c.effective_from AS v"
+        ).single()
+        assert without_date["v"] is None
+
+
 def test_reingesting_replaces_clause_nodes(neo4j_driver):
     first_clauses = [
         ClauseRecord(

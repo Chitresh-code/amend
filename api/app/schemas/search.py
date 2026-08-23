@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -10,6 +11,7 @@ class SearchRequest(BaseModel):
     document_type: str | None = None
     embedding_model_id: str | None = None
     expand_graph: bool = False
+    as_of_date: date | None = None
 
 
 class ClauseSearchResult(BaseModel):

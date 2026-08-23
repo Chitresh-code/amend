@@ -10,6 +10,7 @@ from playwright.sync_api import Browser, sync_playwright
 from app.config import settings
 from app.graph.db import get_driver
 from app.ingestion.clauses import ClauseRecord, segment_clauses
+from app.ingestion.dates import extract_effective_from, parse_date
 from app.ingestion.graph_writer import (
     DocumentRelationship,
     write_document_graph,
@@ -45,17 +46,6 @@ class RunSummary:
     succeeded: int = 0
     skipped: int = 0
     failed: int = 0
-
-
-def _parse_date(text: str | None) -> date | None:
-    if not text:
-        return None
-    for fmt in ("%b %d, %Y", "%B %d, %Y"):
-        try:
-            return datetime.strptime(text, fmt).date()
-        except ValueError:
-            continue
-    return None
 
 
 def _already_succeeded(conn: psycopg.Connection, document_id: str, checksum: str) -> bool:
@@ -205,28 +195,7 @@ def _replace_clauses(
     raw_clauses = segment_clauses(pages)
     clause_ids = [generate_clause_id(document_id, i) for i in range(len(raw_clauses))]
 
-    conn.execute("DELETE FROM clauses WHERE document_id = %s", (document_id,))
-    for i, clause in enumerate(raw_clauses):
-        parent_id = clause_ids[clause.parent_index] if clause.parent_index is not None else None
-        conn.execute(
-            """
-            INSERT INTO clauses
-                (clause_id, document_id, parent_clause_id, clause_number, heading, text,
-                 page_number)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                clause_ids[i],
-                document_id,
-                parent_id,
-                clause.clause_number,
-                clause.heading,
-                clause.text,
-                clause.page_number,
-            ),
-        )
-
-    return [
+    records = [
         ClauseRecord(
             clause_id=clause_ids[i],
             clause_number=clause.clause_number,
@@ -236,6 +205,36 @@ def _replace_clauses(
         )
         for i, clause in enumerate(raw_clauses)
     ]
+    effective_from_by_id = extract_effective_from(records)
+    for record in records:
+        record.effective_from = effective_from_by_id.get(record.clause_id)
+
+    conn.execute("DELETE FROM clauses WHERE document_id = %s", (document_id,))
+    for i, record in enumerate(records):
+        raw_clause = raw_clauses[i]
+        parent_id = (
+            clause_ids[raw_clause.parent_index] if raw_clause.parent_index is not None else None
+        )
+        conn.execute(
+            """
+            INSERT INTO clauses
+                (clause_id, document_id, parent_clause_id, clause_number, heading, text,
+                 page_number, effective_from)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                record.clause_id,
+                document_id,
+                parent_id,
+                record.clause_number,
+                record.heading,
+                record.text,
+                record.page_number,
+                record.effective_from,
+            ),
+        )
+
+    return records
 
 
 def _ingest_one(
@@ -253,7 +252,7 @@ def _ingest_one(
     if _already_succeeded(conn, document_id, fetched.checksum):
         return "skipped"
 
-    publication_date = _parse_date(doc.publication_date_text)
+    publication_date = parse_date(doc.publication_date_text)
     pages = parse_pdf(fetched.content)
     reference_number = extract_reference_number(pages)
 

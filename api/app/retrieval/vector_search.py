@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass
+from datetime import date
 
 from pgvector import Vector
 from pgvector.psycopg import register_vector_async
@@ -48,6 +49,7 @@ async def search_clauses(
     top_k: int = 20,
     regulator: str | None = None,
     document_type: str | None = None,
+    as_of_date: date | None = None,
 ) -> list[ClauseMatch]:
     await register_vector_async(conn)
     table_name = await _resolve_table(conn, embedding_model_id)
@@ -60,6 +62,18 @@ async def search_clauses(
     if document_type is not None:
         filters.append("d.document_type = %s")
         params.append(document_type)
+    if as_of_date is not None:
+        # PRD S22 (Stage 3): a clause is applicable on T when its own
+        # effective_from <= T (or, absent a clause-specific override, its
+        # document's publication_date <= T), and it has no effective_until
+        # or T is still before it. effective_until is never populated today
+        # (no clause-level supersession detection yet - DATA_MODEL.md S2.2),
+        # so that half always passes; it is still checked here so filtering
+        # degrades correctly once effective_until extraction exists.
+        filters.append("COALESCE(c.effective_from, d.publication_date) <= %s")
+        params.append(as_of_date)
+        filters.append("(c.effective_until IS NULL OR c.effective_until > %s)")
+        params.append(as_of_date)
     where_clause = f"WHERE {' AND '.join(filters)}" if filters else ""
     params.append(top_k)
 

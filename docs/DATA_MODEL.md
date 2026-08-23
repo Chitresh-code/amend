@@ -56,6 +56,8 @@ CREATE INDEX idx_clauses_effective_range ON clauses (effective_from, effective_u
 
 The temporal validity check in PRD §22 (`effective_from <= T AND (effective_until IS NULL OR effective_until > T)`) runs directly against `idx_clauses_effective_range`.
 
+`effective_from` is populated only when a clause's own text carries an explicit "with effect from"/"w.e.f. <date>" cue (`app/ingestion/dates.py`); most clauses have no such cue and keep `effective_from` `NULL`. Retrieval-time temporal filtering (§20/§22, `POST /v1/search`'s `as_of_date`) therefore resolves a clause's applicable-from date as `COALESCE(clauses.effective_from, documents.publication_date)`, not `effective_from` alone. `effective_until` stays `NULL` for every clause today: setting it requires clause-level supersession detection (`AMENDS_CLAUSE`/`SUPERSEDES_CLAUSE`, §2.2), which remains unimplemented for the same lack-of-signal reason given there. `documents.effective_date` is likewise never populated yet; nothing in the current fixtures cleanly distinguishes it from `publication_date`.
+
 ### 1.3 Embeddings and embedding model registry (PRD §70.4)
 
 A stored embedding is only comparable to a query embedding from the same model and dimension. Rather than one table with a single fixed-width `vector` column shared across models (which either restricts the deployment to one embedding model forever, or requires padding tricks to fake a shared dimension), each registered embedding model gets its own table with a `vector(N)` column sized exactly to that model's dimension. This keeps every table's HNSW index a normal, single-model index, no cross-model filtering logic required.
