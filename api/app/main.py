@@ -9,6 +9,7 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.conversations import router as conversations_router
 from app.api.routes.credentials import router as credentials_router
 from app.api.routes.embedding_indexes import router as embedding_indexes_router
+from app.api.routes.search import router as search_router
 from app.config import settings
 from app.db import close_pool, open_pool
 from app.redis import close_redis, open_redis
@@ -38,6 +39,7 @@ app.include_router(credentials_router)
 app.include_router(conversations_router)
 app.include_router(api_keys_router)
 app.include_router(embedding_indexes_router)
+app.include_router(search_router)
 
 
 @app.get("/health")
