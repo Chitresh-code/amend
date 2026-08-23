@@ -9,12 +9,14 @@ from app.db import get_connection
 from app.graph.db import get_async_driver
 from app.ingestion.embeddings import EmbeddingError, embed_batch
 from app.retrieval.graph_expansion import expand_candidates
+from app.retrieval.supersession import resolve_supersession
 from app.retrieval.vector_search import RetrievalError, search_clauses
 from app.schemas.search import (
     ClauseSearchResult,
     DocumentRelationship,
     SearchRequest,
     SearchResponse,
+    SupersessionNotice,
 )
 
 router = APIRouter(prefix="/v1/search", tags=["search"])
@@ -137,6 +139,25 @@ async def search(
             )
             for rel in expansion.document_relations
         ]
+
+    if body.resolve_supersession and results:
+        # Applies to every result, not just Stage 1 candidates: unlike
+        # as_of_date, this is a per-document annotation with no dependency on
+        # how a result was discovered, so there is no analogous reason to
+        # restrict it to vector-sourced results only.
+        supersession_by_document = await resolve_supersession(
+            get_async_driver(), [r.document_id for r in results]
+        )
+        for result in results:
+            result.superseded_by = [
+                SupersessionNotice(
+                    relationship_type=notice.relationship_type,
+                    related_document_id=notice.related_document_id,
+                    related_document_title=notice.related_document_title,
+                    confidence=notice.confidence,
+                )
+                for notice in supersession_by_document.get(result.document_id, [])
+            ]
 
     return SearchResponse(
         embedding_model_id=embedding_model_id,

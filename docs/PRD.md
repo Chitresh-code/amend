@@ -1213,7 +1213,7 @@ Potential use cases:
 * custom clients,
 * retrieval inspection.
 
-Requires authentication (§72), the same as every other caller-facing endpoint. Wraps Stage 1 of the hybrid retrieval pipeline (§20, vector candidate retrieval) always, Stage 2 (§21, graph expansion) when `expand_graph` is set, and Stage 3 (§22, temporal validation) when `as_of_date` is set. Supersession resolution and the later pipeline stages (§19) are not yet wired into it.
+Requires authentication (§72), the same as every other caller-facing endpoint. Wraps Stage 1 of the hybrid retrieval pipeline (§20, vector candidate retrieval) always, Stage 2 (§21, graph expansion) when `expand_graph` is set, Stage 3 (§22, temporal validation) when `as_of_date` is set, and Stage 4 (§23, supersession resolution) when `resolve_supersession` is set. Evidence reranking and the later pipeline stages (§19) are not yet wired into it.
 
 Example request:
 
@@ -1225,7 +1225,8 @@ Example request:
   "document_type": null,
   "embedding_model_id": null,
   "expand_graph": false,
-  "as_of_date": null
+  "as_of_date": null,
+  "resolve_supersession": false
 }
 ```
 
@@ -1234,6 +1235,8 @@ Example request:
 `expand_graph` defaults to `false` so a caller doing pure retrieval inspection gets exactly the Stage 1 candidate set, with no added Neo4j round trip. When `true`, the Stage 1 candidates are expanded (§21) along the two Neo4j relationship types currently populated by ingestion (DATA_MODEL.md §2.2): each candidate clause's `REFERENCES` neighbors (both directions), and each candidate's document's `AMENDS`/`SUPERSEDES`/`CLARIFIES`/`CONSOLIDATES`/`WITHDRAWS` relationships to other documents. `AMENDS_CLAUSE`, `SUPERSEDES_CLAUSE`, `POTENTIALLY_CONTRADICTS`, `APPLIES_TO`, and `RELATES_TO` are not expanded because they are not yet written by ingestion.
 
 `as_of_date` defaults to `null`, meaning no temporal filtering: every Stage 1 candidate is returned regardless of when it took effect. When set, only clauses potentially applicable on that date are returned, per the Stage 3 rule (§22): a clause's own `effective_from` if extraction found one (DATA_MODEL.md §1.2, an explicit "with effect from"/"w.e.f." cue in the clause's own text), otherwise falling back to its document's `publication_date`, must be on or before `as_of_date`; and if the clause has an `effective_until`, `as_of_date` must be before it. `effective_until` is never populated yet (clause-level supersession detection is unimplemented, DATA_MODEL.md §2.2), so that half of the check never excludes a result today. Only Stage 1 candidates are filtered this way; `expand_graph` results are not currently checked against `as_of_date`.
+
+`resolve_supersession` defaults to `false`. §23 itself describes clause-level lineage traversal (`AMENDS_CLAUSE`/`SUPERSEDES_CLAUSE`/`CONSOLIDATED_IN`), which stays unimplemented for the same lack-of-real-fixture-signal reason as `effective_until` above. When `true`, each result is instead checked against the coarser signal that is populated: whether its own document is the target of an incoming `SUPERSEDES` or `WITHDRAWS` Document-level relationship (DATA_MODEL.md §2.2). `AMENDS` and `CLARIFIES` don't retire the target document by definition, and `CONSOLIDATES` is ambiguous on that question, so neither counts. A non-empty `superseded_by` on a result means its document has been superseded or withdrawn; the result is still returned rather than dropped, since §23 requires historical clauses to "remain available for regulatory history, version comparison, and historical queries," and this endpoint has no query-intent signal (§17/§18, part of the not-yet-built `/v1/query`) to decide when dropping one would be correct. Unlike `as_of_date`, this check applies to every result in the response, including any added by `expand_graph`, since supersession is a per-document fact independent of how a result was discovered.
 
 Example response:
 
@@ -1249,7 +1252,15 @@ Example response:
       "text": "Full text of the matched clause.",
       "score": 0.12,
       "source": "vector",
-      "referenced_from": null
+      "referenced_from": null,
+      "superseded_by": [
+        {
+          "relationship_type": "SUPERSEDES",
+          "related_document_id": "document_w",
+          "related_document_title": "Later circular superseding document_x",
+          "confidence": 0.9
+        }
+      ]
     },
     {
       "clause_id": "clause_y",
@@ -1259,7 +1270,8 @@ Example response:
       "text": "Full text of the clause reached via REFERENCES.",
       "score": 0.8,
       "source": "graph_reference",
-      "referenced_from": "clause_x"
+      "referenced_from": "clause_x",
+      "superseded_by": []
     }
   ],
   "document_relationships": [
@@ -1275,7 +1287,7 @@ Example response:
 }
 ```
 
-`score` means different things depending on `source`: for `"vector"` it is cosine distance (lower is closer); for `"graph_reference"` it is the `REFERENCES` edge's extraction confidence (higher is stronger). The two are not on a comparable scale, so graph-referenced results always sort after every vector result rather than being interleaved by score; producing one merged ranking across both signals is Stage 5 (§24, evidence reranking), not this endpoint. `document_relationships` lists, once per relationship found, the Document-level edges touching any candidate's document; it is always empty unless `expand_graph` is `true`.
+`score` means different things depending on `source`: for `"vector"` it is cosine distance (lower is closer); for `"graph_reference"` it is the `REFERENCES` edge's extraction confidence (higher is stronger). The two are not on a comparable scale, so graph-referenced results always sort after every vector result rather than being interleaved by score; producing one merged ranking across both signals is Stage 5 (§24, evidence reranking), not this endpoint. `document_relationships` lists, once per relationship found, the Document-level edges touching any candidate's document; it is always empty unless `expand_graph` is `true`. `superseded_by` lists, per result, the `SUPERSEDES`/`WITHDRAWS` edges naming that result's document as their target; it is always empty unless `resolve_supersession` is `true`.
 
 `404` if `embedding_model_id` names an index that doesn't exist; `400` if it exists but isn't `ready`; `503` if no default index is configured, or if the resolved index's provider/model doesn't match the deployment's configured embedding credentials.
 
