@@ -1393,19 +1393,21 @@ or:
 GET /v1/clauses/{clause_id}/lineage
 ```
 
-Returns the full supersession/amendment chain the requested document or clause sits in, as a small graph rather than a flat list, since a chain can branch (an amendment clarified by more than one later circular):
+Returns the full supersession/withdrawal chain the requested document or clause sits in, as a small graph rather than a flat list, since a chain can branch (a provision superseded by more than one later circular, or vice versa):
 
 ```json
 {
   "nodes": [
-    { "clause_id": "clause_a", "document_title": "Circular on IT Outsourcing by Banks", "regulator": "RBI", "reference_number": "RBI/2015-16", "document_type": "circular", "status": "superseded" },
-    { "clause_id": "clause_b", "document_title": "Master Direction on Outsourcing of IT Services", "regulator": "RBI", "reference_number": "RBI/2023-24/102", "document_type": "master_direction", "status": "active" }
+    { "document_id": "rbi:doc-1", "document_title": "Circular on IT Outsourcing by Banks", "regulator": "RBI", "reference_number": "RBI/2015-16", "document_type": "circular", "status": "superseded" },
+    { "document_id": "rbi:doc-2", "document_title": "Master Direction on Outsourcing of IT Services", "regulator": "RBI", "reference_number": "RBI/2023-24/102", "document_type": "master_direction", "status": "active" }
   ],
   "edges": [
-    { "from": "clause_a", "to": "clause_b", "relationship": "SUPERSEDES", "effective_date": "YYYY-MM-DD" }
+    { "source_document_id": "rbi:doc-2", "target_document_id": "rbi:doc-1", "relationship_type": "SUPERSEDES", "confidence": 0.9 }
   ]
 }
 ```
+
+Lineage is resolved at the Document level, over the same `SUPERSEDES`/`WITHDRAWS` edges `POST /v1/search`'s `resolve_supersession` (§23, Stage 4) and the Document API's `status` (§37) already use, by following them outward from the requested document in both directions until the chain closes: nodes are every document reachable that way, `status` marks each as `"active"` or `"superseded"` from its position in that same chain, and edges carry the real per-edge `confidence` recorded at extraction time rather than an `effective_date` (Document-level `SUPERSEDES`/`WITHDRAWS` edges do not carry one; DATA_MODEL.md §2.2). `AMENDS`/`CLARIFIES`/`CONSOLIDATES` are excluded from the chain for the same reason `resolve_supersession` excludes them (§23): they leave their target current or are ambiguous about it, so pulling them in would put more than one document in a chain that this endpoint's whole purpose is to resolve down to the one document actually in force. Clause-level lineage (`GET /v1/clauses/{clause_id}/lineage`) resolves to its containing document's lineage: `SUPERSEDES_CLAUSE` remains unimplemented (§38), so there is no clause-level chain to follow independently of the document it belongs to. `404` if `document_id`/`clause_id` does not exist.
 
 Conceptually, for a longer chain:
 
