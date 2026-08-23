@@ -1299,7 +1299,51 @@ Example response:
 GET /v1/documents/{document_id}
 ```
 
-Returns structured document metadata and clause hierarchy.
+Returns structured document metadata and clause hierarchy. Requires authentication (§72), the same as every other caller-facing endpoint.
+
+Example response:
+
+```json
+{
+  "document_id": "document_x",
+  "regulator": "RBI",
+  "document_type": "master_direction",
+  "title": "Regulatory publication",
+  "reference_number": "public-reference",
+  "publication_date": "YYYY-MM-DD",
+  "effective_date": null,
+  "status": "active",
+  "source_url": "official-public-source",
+  "superseded_by": [],
+  "clauses": [
+    {
+      "clause_id": "clause_x",
+      "clause_number": "4",
+      "heading": "Outsourcing arrangements",
+      "text": "Full text of the parent clause.",
+      "page_number": 7,
+      "effective_from": null,
+      "effective_until": null,
+      "children": [
+        {
+          "clause_id": "clause_y",
+          "clause_number": "4.2",
+          "heading": null,
+          "text": "Full text of the nested clause.",
+          "page_number": 7,
+          "effective_from": null,
+          "effective_until": null,
+          "children": []
+        }
+      ]
+    }
+  ]
+}
+```
+
+`clauses` nests by `parent_clause_id` (DATA_MODEL.md §1.2, e.g. `4.2` nested under `4`); top-level entries are clauses with no parent. `status` is not the `documents.status` column, which stays `"active"` for every row at ingestion time; it is resolved the same way as `POST /v1/search`'s `resolve_supersession` (§23, Stage 4): `"superseded"` when this document is the target of an incoming `SUPERSEDES` or `WITHDRAWS` Document-level relationship, `"active"` otherwise. `superseded_by` lists those relationships when present, using the same object shape as a search result's `superseded_by` (§36). `effective_date` is never populated yet (DATA_MODEL.md §1.2).
+
+`404` if `document_id` does not exist.
 
 ---
 
@@ -1322,13 +1366,16 @@ Example response: the same shape as a query response's citation object (§31), p
   "clause_number": "4.2",
   "clause_text": "Full text of the cited clause, quoted verbatim.",
   "status": "active",
-  "page": 7,
+  "page_number": 7,
   "source_url": "official-public-source",
-  "relationships": [
-    { "type": "SUPERSEDES", "target_clause_id": "clause_y", "effective_date": "YYYY-MM-DD" }
+  "superseded_by": [],
+  "references": [
+    { "direction": "outgoing", "related_clause_id": "clause_y", "related_clause_number": "4.5", "confidence": 0.7 }
   ]
 }
 ```
+
+This response's `relationships` field is `references`, and lists `REFERENCES` edges rather than the illustrative `SUPERSEDES`/`target_clause_id` shape shown in earlier drafts of this section: clause-level supersession (`SUPERSEDES_CLAUSE`) remains unimplemented for the same lack-of-real-fixture-signal reason documented for `POST /v1/search` (§36) and DATA_MODEL.md §2.2, while `REFERENCES` (intra-document clause cross-references) is the one clause-level relationship type ingestion actually writes. `status` and `superseded_by` carry the clause's own document-level supersession status instead, resolved identically to the Document API (§37) above, since that is the real signal for whether this clause is historical.
 
 `404` if `clause_id` does not exist. This endpoint is what the web UI's citation panel calls when a user opens a citation marker (`[1]`, `[2]`, ...) from an answer.
 

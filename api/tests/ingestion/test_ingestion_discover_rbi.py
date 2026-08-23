@@ -2,7 +2,7 @@ from pathlib import Path
 
 from app.ingestion.loaders.discover_rbi import _parse_listing, resolve_pdf_url
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parent.parent / "fixtures"
 
 
 def _load(name: str) -> str:
