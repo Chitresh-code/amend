@@ -15,7 +15,7 @@ from app.ingestion.run import (
     _upsert_document,
 )
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parent.parent / "fixtures"
 
 
 def _load(name: str) -> bytes:

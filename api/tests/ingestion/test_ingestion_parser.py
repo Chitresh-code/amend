@@ -3,7 +3,7 @@ from pathlib import Path
 from app.ingestion.clauses import segment_clauses
 from app.ingestion.parser import parse_pdf
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parent.parent / "fixtures"
 
 
 def _load(name: str) -> bytes:

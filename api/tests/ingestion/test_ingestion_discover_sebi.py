@@ -6,7 +6,7 @@ from app.ingestion.loaders.discover_sebi import (
     resolve_pdf_url,
 )
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parent.parent / "fixtures"
 
 
 def _load(name: str) -> str:
