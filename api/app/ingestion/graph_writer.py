@@ -195,3 +195,31 @@ def write_document_relationships(
             source_document_id=source_document_id,
             relationships=relationships,
         )
+
+
+def _write_single_relationship(
+    tx: ManagedTransaction, *, source_document_id: str, relationship: DocumentRelationship
+) -> None:
+    tx.run(
+        _RELATIONSHIP_QUERIES[relationship.relationship_type],
+        source=source_document_id,
+        target=relationship.target_document_id,
+        extraction_method="explicit_reference",
+        confidence=relationship.confidence,
+        review_status="automatic",
+    )
+
+
+def write_document_relationship(
+    driver: Driver, *, source_document_id: str, relationship: DocumentRelationship
+) -> None:
+    """Adds a single relationship without clearing the source document's other
+    existing relationships, unlike write_document_relationships - used by
+    reconciliation, which adds one edge to a document that isn't the one
+    currently being (re)ingested and must not touch its other edges."""
+    with driver.session() as session:
+        session.execute_write(
+            _write_single_relationship,
+            source_document_id=source_document_id,
+            relationship=relationship,
+        )

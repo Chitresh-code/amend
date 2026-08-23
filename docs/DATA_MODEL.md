@@ -241,6 +241,24 @@ CREATE INDEX idx_conversation_turns_conversation ON conversation_turns (conversa
 
 A conversation belongs to exactly one `user_id`; nothing here lets one caller read another caller's conversation, regardless of whether they authenticate via session cookie or API key (§1.4). `turn_id` links to `query_telemetry.query_id` rather than duplicating token usage/latency/citation fields, so a turn's full pipeline detail stays in one place. Only the last N turns (ADR 0001, bounded context window) are read back when building context for a new turn, not the whole conversation. `idx_conversations_user` supports the session-list query directly (§73): pinned conversations first, then most recently active.
 
+### 1.9 `unresolved_references`
+
+```sql
+CREATE TABLE unresolved_references (
+    source_document_id  TEXT NOT NULL REFERENCES documents(document_id) ON DELETE CASCADE,
+    reference_number    TEXT NOT NULL,
+    relationship_type   TEXT NOT NULL
+        CHECK (relationship_type IN ('AMENDS', 'SUPERSEDES', 'CLARIFIES', 'CONSOLIDATES', 'WITHDRAWS')),
+    confidence           DOUBLE PRECISION NOT NULL,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (source_document_id, reference_number, relationship_type)
+);
+
+CREATE INDEX idx_unresolved_references_reference_number ON unresolved_references (reference_number);
+```
+
+Holds a document-level relationship (§2.2) whose target `reference_number` didn't match any ingested `documents` row at extraction time, keyed so ingesting the target later can look its own `reference_number` up here and finish the write. Unlike `ingestion_state` (§1.6), which is deliberately not a foreign key because it must record a failure before a `documents` row exists, a row here is only ever written after the source document's own `documents` row has already committed, so the `REFERENCES documents(document_id) ON DELETE CASCADE` is safe; `relationship_type`'s `CHECK` mirrors the `regulator` convention (§1.1) and keeps every row within the same closed set the ingestion code's `RelationshipType` literal enforces.
+
 ## 2. Neo4j
 
 ### 2.1 Node labels and properties

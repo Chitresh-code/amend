@@ -1,10 +1,14 @@
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 from app.ingestion.parser import ParsedPage
 
 RelationshipType = Literal["AMENDS", "SUPERSEDES", "CLARIFIES", "CONSOLIDATES", "WITHDRAWS"]
+
+_RELATIONSHIP_TYPES: frozenset[str] = frozenset(
+    {"AMENDS", "SUPERSEDES", "CLARIFIES", "CONSOLIDATES", "WITHDRAWS"}
+)
 
 # Regulator reference numbers are heterogeneous across RBI/SEBI departments
 # ("RBI/FED/2016-17/12", "HO/49/14/15(3)2026-CFD-POD1/I/16178/2026",
@@ -52,6 +56,15 @@ class ExtractedReference:
 
 def normalize_reference_number(raw: str) -> str:
     return re.sub(r"\s*([./])\s*", r"\1", raw.strip()).upper()
+
+
+def parse_relationship_type(raw: str) -> RelationshipType:
+    """Validates a value read back out of unresolved_references.relationship_type
+    (a plain TEXT column) against the same closed set its CHECK constraint
+    enforces, rather than trusting it via a bare cast."""
+    if raw not in _RELATIONSHIP_TYPES:
+        raise ValueError(f"not a known relationship type: {raw!r}")
+    return cast(RelationshipType, raw)
 
 
 def extract_reference_number(pages: list[ParsedPage]) -> str | None:

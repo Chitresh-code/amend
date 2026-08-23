@@ -2,12 +2,15 @@ import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.ingestion.graph_writer import write_document_graph
 from app.ingestion.parser import parse_pdf
-from app.ingestion.references import extract_reference_number
+from app.ingestion.references import ExtractedReference, extract_reference_number
 from app.ingestion.run import (
     _already_succeeded,
+    _reconcile_unresolved_references,
     _record_state,
     _replace_clauses,
+    _replace_unresolved_references,
     _resolve_reference_number,
     _upsert_document,
 )
@@ -113,3 +116,153 @@ def test_resolve_reference_number_excludes_self(db_conn):
     _ingest_fixture(db_conn, "rbi:test-7", "rbi_master_direction_import_goods_services.pdf")
 
     assert _resolve_reference_number(db_conn, "RBI/FED/2016-17/12", "rbi:test-7") is None
+
+
+def _seed_document_node(driver, document_id: str, *, reference_number: str | None = None) -> None:
+    write_document_graph(
+        driver,
+        document_id=document_id,
+        regulator="RBI",
+        document_type="master_direction",
+        title="Test document",
+        reference_number=reference_number,
+        publication_date=None,
+        source_url="https://rbidocs.rbi.org.in/rdocs/notification/PDFs/test.PDF",
+        checksum="deadbeef",
+        clauses=[],
+    )
+
+
+def test_replace_unresolved_references_replaces_stale_rows(db_conn):
+    _upsert_document(
+        db_conn,
+        document_id="rbi:test-8",
+        regulator="RBI",
+        document_type="master_direction",
+        title="Test document",
+        reference_number=None,
+        publication_date=None,
+        source_url="https://rbidocs.rbi.org.in/rdocs/notification/PDFs/test.PDF",
+        checksum="deadbeef",
+        retrieved_at=datetime.now(UTC),
+    )
+
+    _replace_unresolved_references(
+        db_conn,
+        "rbi:test-8",
+        [
+            ExtractedReference(
+                reference_number="RBI/OLD/1", relationship_type="AMENDS", confidence=0.85
+            )
+        ],
+    )
+    _replace_unresolved_references(
+        db_conn,
+        "rbi:test-8",
+        [
+            ExtractedReference(
+                reference_number="RBI/NEW/1", relationship_type="SUPERSEDES", confidence=0.9
+            )
+        ],
+    )
+
+    rows = db_conn.execute(
+        "SELECT reference_number, relationship_type, confidence FROM unresolved_references "
+        "WHERE source_document_id = %s",
+        ("rbi:test-8",),
+    ).fetchall()
+    assert rows == [("RBI/NEW/1", "SUPERSEDES", 0.9)]
+
+
+def test_reconcile_unresolved_references_creates_relationship_when_target_arrives(
+    db_conn, neo4j_driver
+):
+    _upsert_document(
+        db_conn,
+        document_id="rbi:test-9",
+        regulator="RBI",
+        document_type="master_direction",
+        title="Source document",
+        reference_number=None,
+        publication_date=None,
+        source_url="https://rbidocs.rbi.org.in/rdocs/notification/PDFs/source.PDF",
+        checksum="deadbeef",
+        retrieved_at=datetime.now(UTC),
+    )
+    _seed_document_node(neo4j_driver, "rbi:test-9")
+    _replace_unresolved_references(
+        db_conn,
+        "rbi:test-9",
+        [
+            ExtractedReference(
+                reference_number="RBI/2015-16/999", relationship_type="SUPERSEDES", confidence=0.9
+            )
+        ],
+    )
+
+    _upsert_document(
+        db_conn,
+        document_id="rbi:test-10",
+        regulator="RBI",
+        document_type="master_direction",
+        title="Target document",
+        reference_number="RBI/2015-16/999",
+        publication_date=None,
+        source_url="https://rbidocs.rbi.org.in/rdocs/notification/PDFs/target.PDF",
+        checksum="deadbeef",
+        retrieved_at=datetime.now(UTC),
+    )
+    _seed_document_node(neo4j_driver, "rbi:test-10", reference_number="RBI/2015-16/999")
+
+    _reconcile_unresolved_references(db_conn, neo4j_driver, "rbi:test-10", "RBI/2015-16/999")
+
+    remaining = db_conn.execute(
+        "SELECT count(*) FROM unresolved_references WHERE source_document_id = %s",
+        ("rbi:test-9",),
+    ).fetchone()
+    assert remaining is not None
+    assert remaining[0] == 0
+
+    with neo4j_driver.session() as session:
+        edge = session.run(
+            "MATCH (:Document {document_id: 'rbi:test-9'})-[r:SUPERSEDES]->"
+            "(:Document {document_id: 'rbi:test-10'}) "
+            "RETURN r.confidence AS confidence, r.extraction_method AS method"
+        ).single()
+        assert edge is not None
+        assert edge["confidence"] == 0.9
+        assert edge["method"] == "explicit_reference"
+
+
+def test_reconcile_unresolved_references_excludes_self(db_conn, neo4j_driver):
+    _upsert_document(
+        db_conn,
+        document_id="rbi:test-11",
+        regulator="RBI",
+        document_type="master_direction",
+        title="Self-referencing document",
+        reference_number="RBI/2015-16/SELF",
+        publication_date=None,
+        source_url="https://rbidocs.rbi.org.in/rdocs/notification/PDFs/self.PDF",
+        checksum="deadbeef",
+        retrieved_at=datetime.now(UTC),
+    )
+    _seed_document_node(neo4j_driver, "rbi:test-11", reference_number="RBI/2015-16/SELF")
+    _replace_unresolved_references(
+        db_conn,
+        "rbi:test-11",
+        [
+            ExtractedReference(
+                reference_number="RBI/2015-16/SELF", relationship_type="AMENDS", confidence=0.85
+            )
+        ],
+    )
+
+    _reconcile_unresolved_references(db_conn, neo4j_driver, "rbi:test-11", "RBI/2015-16/SELF")
+
+    remaining = db_conn.execute(
+        "SELECT count(*) FROM unresolved_references WHERE source_document_id = %s",
+        ("rbi:test-11",),
+    ).fetchone()
+    assert remaining is not None
+    assert remaining[0] == 1
