@@ -9,8 +9,12 @@ from app.ingestion.references import ClauseReference
 
 # DATA_MODEL.md §2.1: Document/Clause node properties mirror the Postgres row
 # for the same id. Only what's actually populated during ingestion today is
-# written here; effective_date (Document) and effective_from/effective_until
-# (Clause) stay unset in both stores until extraction logic for them exists.
+# written here; effective_date (Document) and effective_until (Clause) stay
+# unset in both stores until extraction logic for them exists. Clause
+# effective_from is populated when a clause's own text carries an explicit
+# "with effect from"/"w.e.f." cue (app/ingestion/dates.py) and stays null
+# otherwise; Stage 3 temporal validation falls back to the document's
+# publication_date for those (app/retrieval/vector_search.py).
 _WRITE_DOCUMENT_GRAPH = """
 MERGE (r:Regulator {name: $regulator})
 MERGE (d:Document {document_id: $document_id})
@@ -32,7 +36,7 @@ SET c.clause_number = clause.clause_number,
     c.heading = clause.heading,
     c.text = clause.text,
     c.page_number = clause.page_number,
-    c.effective_from = null,
+    c.effective_from = clause.effective_from,
     c.effective_until = null,
     c.status = 'active'
 MERGE (d)-[:CONTAINS]->(c)
@@ -78,6 +82,9 @@ def _write(
                 "heading": clause.heading,
                 "text": clause.text,
                 "page_number": clause.page_number,
+                "effective_from": clause.effective_from.isoformat()
+                if clause.effective_from
+                else None,
             }
             for clause in clauses
         ],

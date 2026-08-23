@@ -1213,7 +1213,7 @@ Potential use cases:
 * custom clients,
 * retrieval inspection.
 
-Requires authentication (§72), the same as every other caller-facing endpoint. Wraps Stage 1 of the hybrid retrieval pipeline (§20, vector candidate retrieval) always, and Stage 2 (§21, graph expansion) when `expand_graph` is set. Temporal validation, supersession resolution, and the later pipeline stages (§19) are not yet wired into it.
+Requires authentication (§72), the same as every other caller-facing endpoint. Wraps Stage 1 of the hybrid retrieval pipeline (§20, vector candidate retrieval) always, Stage 2 (§21, graph expansion) when `expand_graph` is set, and Stage 3 (§22, temporal validation) when `as_of_date` is set. Supersession resolution and the later pipeline stages (§19) are not yet wired into it.
 
 Example request:
 
@@ -1224,13 +1224,16 @@ Example request:
   "regulator": "RBI",
   "document_type": null,
   "embedding_model_id": null,
-  "expand_graph": false
+  "expand_graph": false,
+  "as_of_date": null
 }
 ```
 
 `embedding_model_id` follows the same rule as `retrieval.embedding_model_id` in `POST /v1/query` (§70.4): omitting it searches the deployment's default `ready` index, and selecting a different one never requires caller-supplied credentials, since the query text is always embedded with the deployment's own `INGESTION_EMBEDDING_*` configuration, not a BYOK credential.
 
 `expand_graph` defaults to `false` so a caller doing pure retrieval inspection gets exactly the Stage 1 candidate set, with no added Neo4j round trip. When `true`, the Stage 1 candidates are expanded (§21) along the two Neo4j relationship types currently populated by ingestion (DATA_MODEL.md §2.2): each candidate clause's `REFERENCES` neighbors (both directions), and each candidate's document's `AMENDS`/`SUPERSEDES`/`CLARIFIES`/`CONSOLIDATES`/`WITHDRAWS` relationships to other documents. `AMENDS_CLAUSE`, `SUPERSEDES_CLAUSE`, `POTENTIALLY_CONTRADICTS`, `APPLIES_TO`, and `RELATES_TO` are not expanded because they are not yet written by ingestion.
+
+`as_of_date` defaults to `null`, meaning no temporal filtering: every Stage 1 candidate is returned regardless of when it took effect. When set, only clauses potentially applicable on that date are returned, per the Stage 3 rule (§22): a clause's own `effective_from` if extraction found one (DATA_MODEL.md §1.2, an explicit "with effect from"/"w.e.f." cue in the clause's own text), otherwise falling back to its document's `publication_date`, must be on or before `as_of_date`; and if the clause has an `effective_until`, `as_of_date` must be before it. `effective_until` is never populated yet (clause-level supersession detection is unimplemented, DATA_MODEL.md §2.2), so that half of the check never excludes a result today. Only Stage 1 candidates are filtered this way; `expand_graph` results are not currently checked against `as_of_date`.
 
 Example response:
 

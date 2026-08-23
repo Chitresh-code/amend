@@ -90,6 +90,37 @@ def _seed_graph(neo4j_driver) -> None:
         )
 
 
+def _seed_temporal_clauses(db_conn) -> None:
+    db_conn.execute(
+        """
+        INSERT INTO documents
+            (document_id, regulator, document_type, title, publication_date, source_url,
+             source_checksum, retrieved_at, parser_version, ingestion_version)
+        VALUES
+            ('rbi:search-temp-1', 'RBI', 'master_direction', 'RBI dated doc', '2020-01-01',
+             'https://rbi.org.in/temp.pdf', 'c', %(now)s, '1.0.0', '1.0.0')
+        """,
+        {"now": datetime.now(UTC)},
+    )
+    db_conn.execute(
+        """
+        INSERT INTO clauses (clause_id, document_id, clause_number, heading, text,
+                              effective_from)
+        VALUES
+            ('rbi:search-temp-1:0', 'rbi:search-temp-1', '1', 'Later provision',
+             'took effect later', '2022-01-01')
+        """
+    )
+
+    register_vector(db_conn)
+    with db_conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO clause_embeddings_openai_text_embedding_3_large "
+            "(clause_id, embedding) VALUES (%s, %s)",
+            ("rbi:search-temp-1:0", _vector(first=1.0)),
+        )
+
+
 def _use_fake_embedder(monkeypatch, vector: list[float]) -> None:
     monkeypatch.setattr(settings, "ingestion_embedding_provider", "openai")
     monkeypatch.setattr(settings, "ingestion_embedding_model_id", "text-embedding-3-large")
@@ -233,6 +264,31 @@ def test_search_rejects_empty_query(client, seed_user):
     headers = _login(client, seed_user)
     resp = client.post("/v1/search", json={"query": ""}, headers=headers)
     assert resp.status_code == 422
+
+
+def test_search_with_as_of_date_excludes_clauses_not_yet_effective(
+    client, seed_user, db_conn, monkeypatch
+):
+    headers = _login(client, seed_user)
+    _seed_ready_index(db_conn)
+    _seed_temporal_clauses(db_conn)
+    _use_fake_embedder(monkeypatch, _vector(first=1.0))
+
+    too_early = client.post(
+        "/v1/search",
+        json={"query": "requirements", "as_of_date": "2021-01-01"},
+        headers=headers,
+    )
+    after_effective = client.post(
+        "/v1/search",
+        json={"query": "requirements", "as_of_date": "2022-06-01"},
+        headers=headers,
+    )
+
+    assert too_early.status_code == 200
+    assert too_early.json()["results"] == []
+    assert after_effective.status_code == 200
+    assert [r["clause_id"] for r in after_effective.json()["results"]] == ["rbi:search-temp-1:0"]
 
 
 def test_search_without_expand_graph_returns_no_document_relationships(

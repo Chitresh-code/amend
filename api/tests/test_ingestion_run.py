@@ -1,5 +1,5 @@
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from app.ingestion.graph_writer import write_document_graph
@@ -99,6 +99,16 @@ def test_ingest_populates_reference_number_from_pdf_header(db_conn):
     ).fetchone()
     assert row is not None
     assert row[0] == "RBI/FED/2016-17/12"
+
+
+def test_ingest_populates_clause_effective_from_from_cue_phrase(db_conn):
+    _ingest_fixture(db_conn, "rbi:test-12", "rbi_master_direction_import_goods_services.pdf")
+
+    rows = db_conn.execute(
+        "SELECT effective_from FROM clauses WHERE document_id = %s AND effective_from IS NOT NULL",
+        ("rbi:test-12",),
+    ).fetchall()
+    assert {row[0] for row in rows} == {date(2020, 5, 22), date(2016, 12, 1)}
 
 
 def test_resolve_reference_number_finds_ingested_target(db_conn):
