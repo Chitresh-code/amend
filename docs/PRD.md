@@ -1196,6 +1196,8 @@ Example response:
 }
 ```
 
+`applicable_documents` and `regulatory_history` are derived directly from `citations` (§31's `status`), not a separate lookup: `applicable_documents` is the distinct set of documents behind an `active` citation, `regulatory_history` the distinct set behind a `superseded` one. `contradictions` is always empty for now; see ADR 0005 for why, and for the rest of this first version's scope (no evidence-sufficiency retry, no citation-regenerate loop, `token_usage` not yet populated in query telemetry).
+
 ---
 
 # 36. Search API

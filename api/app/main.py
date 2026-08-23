@@ -13,6 +13,7 @@ from app.api.routes.documents import router as documents_router
 from app.api.routes.embedding_indexes import router as embedding_indexes_router
 from app.api.routes.health import router as health_router
 from app.api.routes.models import router as models_router
+from app.api.routes.query import router as query_router
 from app.api.routes.search import router as search_router
 from app.config import settings
 from app.db import close_pool, open_pool
@@ -50,4 +51,5 @@ app.include_router(search_router)
 app.include_router(documents_router)
 app.include_router(clauses_router)
 app.include_router(models_router)
+app.include_router(query_router)
 app.include_router(health_router)

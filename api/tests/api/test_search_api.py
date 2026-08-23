@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 from pgvector.psycopg import register_vector
 
-import app.api.routes.search as search_module
+import app.retrieval.query_embedding as query_embedding_module
 from app.auth.csrf import CSRF_HEADER_NAME
 from app.config import settings
 
@@ -140,7 +140,7 @@ def _use_fake_embedder(monkeypatch, vector: list[float]) -> None:
     def _fake_embed_batch(texts, **kwargs):
         return [vector for _ in texts]
 
-    monkeypatch.setattr(search_module, "embed_batch", _fake_embed_batch)
+    monkeypatch.setattr(query_embedding_module, "embed_batch", _fake_embed_batch)
 
 
 def test_search_requires_auth(client):
@@ -264,7 +264,7 @@ def test_search_embedding_provider_failure_returns_502(client, seed_user, db_con
     def _raise(texts, **kwargs):
         raise EmbeddingError("upstream failure")
 
-    monkeypatch.setattr(search_module, "embed_batch", _raise)
+    monkeypatch.setattr(query_embedding_module, "embed_batch", _raise)
 
     resp = client.post("/v1/search", json={"query": "requirements"}, headers=headers)
 

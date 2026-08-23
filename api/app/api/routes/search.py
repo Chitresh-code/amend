@@ -1,14 +1,11 @@
-import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg import AsyncConnection
-from starlette.concurrency import run_in_threadpool
 
 from app.api.dependencies import AuthenticatedCaller, get_current_caller
-from app.config import settings
 from app.db import get_connection
 from app.graph.db import get_async_driver
-from app.ingestion.embeddings import EmbeddingError, embed_batch
 from app.retrieval.graph_expansion import expand_candidates
+from app.retrieval.query_embedding import embed_query_text
 from app.retrieval.supersession import resolve_supersession
 from app.retrieval.vector_search import RetrievalError, search_clauses
 from app.schemas.search import (
@@ -22,75 +19,19 @@ from app.schemas.search import (
 router = APIRouter(prefix="/v1/search", tags=["search"])
 
 
-async def _resolve_embedding_index(
-    conn: AsyncConnection, embedding_model_id: str | None
-) -> tuple[str, str, str, int]:
-    if embedding_model_id is not None:
-        row = await (
-            await conn.execute(
-                "SELECT embedding_model_id, provider, model_id, dimension, status "
-                "FROM embedding_models WHERE embedding_model_id = %s",
-                (embedding_model_id,),
-            )
-        ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Embedding index not found")
-    else:
-        row = await (
-            await conn.execute(
-                "SELECT embedding_model_id, provider, model_id, dimension, status "
-                "FROM embedding_models WHERE is_default = true"
-            )
-        ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=503, detail="No default embedding index configured")
-
-    resolved_id, provider, model_id, dimension, status = row
-    if status != "ready":
-        raise HTTPException(status_code=400, detail=f"{resolved_id} is not ready")
-    return resolved_id, provider, model_id, dimension
-
-
 @router.post("", response_model=SearchResponse)
 async def search(
     body: SearchRequest,
     _: AuthenticatedCaller = Depends(get_current_caller),
     conn: AsyncConnection = Depends(get_connection),
 ) -> SearchResponse:
-    embedding_model_id, provider, model_id, dimension = await _resolve_embedding_index(
-        conn, body.embedding_model_id
-    )
-
-    # PRD §70.4: "switching the active embedding index does not require
-    # caller-supplied credentials" - the deployment holds exactly one embedding
-    # API key (INGESTION_EMBEDDING_*), so the resolved index's provider/model
-    # must match it for the query text to be embeddable at all.
-    if (
-        provider != settings.ingestion_embedding_provider
-        or model_id != settings.ingestion_embedding_model_id
-    ):
-        raise HTTPException(
-            status_code=503,
-            detail=f"No embedding credentials configured for {embedding_model_id}",
-        )
-
-    try:
-        vectors = await run_in_threadpool(
-            embed_batch,
-            [body.query],
-            provider=provider,
-            model_id=model_id,
-            api_key=settings.ingestion_embedding_api_key,
-            dimensions=dimension,
-            base_url=settings.ingestion_embedding_base_url or None,
-        )
-    except (EmbeddingError, httpx.HTTPStatusError, httpx.TransportError) as exc:
-        raise HTTPException(status_code=502, detail="Embedding provider request failed") from exc
+    resolved, query_vector = await embed_query_text(conn, body.query, body.embedding_model_id)
+    embedding_model_id = resolved.embedding_model_id
 
     try:
         matches = await search_clauses(
             conn,
-            vectors[0],
+            query_vector,
             embedding_model_id,
             top_k=body.top_k,
             regulator=body.regulator,
