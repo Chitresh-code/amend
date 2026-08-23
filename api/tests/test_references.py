@@ -1,5 +1,11 @@
+import pytest
+
 from app.ingestion.parser import ParsedPage
-from app.ingestion.references import extract_reference_number, extract_referenced_documents
+from app.ingestion.references import (
+    extract_reference_number,
+    extract_referenced_documents,
+    parse_relationship_type,
+)
 
 
 def test_extract_reference_number_rbi_header():
@@ -78,3 +84,13 @@ def test_extract_referenced_documents_deduplicates_repeated_mentions():
     assert len(extracted) == 1
     assert extracted[0].reference_number == "RBI/2015-16/380"
     assert extracted[0].relationship_type == "SUPERSEDES"
+
+
+@pytest.mark.parametrize("raw", ["AMENDS", "SUPERSEDES", "CLARIFIES", "CONSOLIDATES", "WITHDRAWS"])
+def test_parse_relationship_type_accepts_known_values(raw):
+    assert parse_relationship_type(raw) == raw
+
+
+def test_parse_relationship_type_rejects_unknown_value():
+    with pytest.raises(ValueError):
+        parse_relationship_type("REFERENCES")

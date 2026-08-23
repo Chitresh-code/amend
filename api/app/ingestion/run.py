@@ -14,6 +14,7 @@ from app.ingestion.graph_writer import (
     ClauseRecord,
     DocumentRelationship,
     write_document_graph,
+    write_document_relationship,
     write_document_relationships,
 )
 from app.ingestion.ids import generate_clause_id, generate_document_id
@@ -21,7 +22,12 @@ from app.ingestion.loaders import discover_rbi, discover_sebi
 from app.ingestion.loaders.discovery import DiscoveredDocument
 from app.ingestion.loaders.fetch import fetch_document, fetch_html
 from app.ingestion.parser import ParsedPage, parse_pdf
-from app.ingestion.references import extract_reference_number, extract_referenced_documents
+from app.ingestion.references import (
+    ExtractedReference,
+    extract_reference_number,
+    extract_referenced_documents,
+    parse_relationship_type,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +148,57 @@ def _resolve_reference_number(
     return row[0] if row is not None else None
 
 
+def _replace_unresolved_references(
+    conn: psycopg.Connection, source_document_id: str, unresolved: list[ExtractedReference]
+) -> None:
+    conn.execute(
+        "DELETE FROM unresolved_references WHERE source_document_id = %s", (source_document_id,)
+    )
+    for item in unresolved:
+        conn.execute(
+            """
+            INSERT INTO unresolved_references
+                (source_document_id, reference_number, relationship_type, confidence)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (source_document_id, item.reference_number, item.relationship_type, item.confidence),
+        )
+
+
+def _reconcile_unresolved_references(
+    conn: psycopg.Connection,
+    driver: Driver,
+    target_document_id: str,
+    target_reference_number: str,
+) -> None:
+    """A document's own reference number may have been cited by other
+    documents ingested before it existed; those references were stored as
+    unresolved (see _replace_unresolved_references) instead of being dropped.
+    Now that this document exists, resolve and clear any that name it."""
+    rows = conn.execute(
+        """
+        SELECT source_document_id, relationship_type, confidence FROM unresolved_references
+        WHERE reference_number = %s AND source_document_id != %s
+        """,
+        (target_reference_number, target_document_id),
+    ).fetchall()
+    for source_document_id, relationship_type, confidence in rows:
+        write_document_relationship(
+            driver,
+            source_document_id=source_document_id,
+            relationship=DocumentRelationship(
+                relationship_type=parse_relationship_type(relationship_type),
+                target_document_id=target_document_id,
+                confidence=confidence,
+            ),
+        )
+    conn.execute(
+        "DELETE FROM unresolved_references "
+        "WHERE reference_number = %s AND source_document_id != %s",
+        (target_reference_number, target_document_id),
+    )
+
+
 def _replace_clauses(
     conn: psycopg.Connection, document_id: str, pages: list[ParsedPage]
 ) -> list[ClauseRecord]:
@@ -232,28 +289,36 @@ def _ingest_one(
         clauses=clauses,
     )
 
-    # Only references that resolve to an already-ingested document produce a
-    # relationship; a reference to a document not yet ingested is dropped
-    # rather than retried later (ingestion_state marks this document
-    # 'succeeded' once, so it won't be re-scanned on a future run even after
-    # the target arrives - see the PR description for the reconciliation gap
-    # this leaves).
-    relationships: list[DocumentRelationship] = []
+    # References that resolve to an already-ingested document produce a
+    # relationship immediately; references that don't are persisted as
+    # unresolved and reconciled below whenever the target document eventually
+    # gets ingested (self-references never resolve or reconcile - excluded by
+    # both this query and _reconcile_unresolved_references below - and are
+    # left as harmless permanently-unresolved rows).
+    resolved: list[DocumentRelationship] = []
+    unresolved: list[ExtractedReference] = []
     for extracted in extract_referenced_documents("\n".join(c.text for c in clauses)):
         target_document_id = _resolve_reference_number(
             conn, extracted.reference_number, document_id
         )
         if target_document_id is not None:
-            relationships.append(
+            resolved.append(
                 DocumentRelationship(
                     relationship_type=extracted.relationship_type,
                     target_document_id=target_document_id,
                     confidence=extracted.confidence,
                 )
             )
-    write_document_relationships(
-        driver, source_document_id=document_id, relationships=relationships
-    )
+        else:
+            unresolved.append(extracted)
+
+    write_document_relationships(driver, source_document_id=document_id, relationships=resolved)
+    _replace_unresolved_references(conn, document_id, unresolved)
+
+    # A document with no reference_number of its own (extraction failed) has
+    # no key for another document's unresolved reference to match against.
+    if reference_number is not None:
+        _reconcile_unresolved_references(conn, driver, document_id, reference_number)
 
     _record_state(conn, document_id, "succeeded", fetched.checksum)
 

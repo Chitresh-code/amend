@@ -4,6 +4,7 @@ from app.ingestion.graph_writer import (
     ClauseRecord,
     DocumentRelationship,
     write_document_graph,
+    write_document_relationship,
     write_document_relationships,
 )
 
@@ -178,3 +179,44 @@ def test_write_document_relationships_replaces_stale_edges(neo4j_driver):
             "(t:Document) RETURN t.document_id AS target"
         ).single()
         assert current["target"] == "rbi:target-2b"
+
+
+def test_write_document_relationship_does_not_clear_other_relationships(neo4j_driver):
+    _write(neo4j_driver, "rbi:source-3", [])
+    _write(neo4j_driver, "rbi:target-3a", [])
+    _write(neo4j_driver, "rbi:target-3b", [])
+
+    write_document_relationships(
+        neo4j_driver,
+        source_document_id="rbi:source-3",
+        relationships=[
+            DocumentRelationship(
+                relationship_type="SUPERSEDES",
+                target_document_id="rbi:target-3a",
+                confidence=0.9,
+            )
+        ],
+    )
+
+    write_document_relationship(
+        neo4j_driver,
+        source_document_id="rbi:source-3",
+        relationship=DocumentRelationship(
+            relationship_type="AMENDS", target_document_id="rbi:target-3b", confidence=0.85
+        ),
+    )
+
+    with neo4j_driver.session() as session:
+        existing = session.run(
+            "MATCH (:Document {document_id: 'rbi:source-3'})-[r:SUPERSEDES]->"
+            "(t:Document) RETURN t.document_id AS target"
+        ).single()
+        assert existing is not None
+        assert existing["target"] == "rbi:target-3a"
+
+        added = session.run(
+            "MATCH (:Document {document_id: 'rbi:source-3'})-[r:AMENDS]->"
+            "(t:Document) RETURN t.document_id AS target"
+        ).single()
+        assert added is not None
+        assert added["target"] == "rbi:target-3b"
