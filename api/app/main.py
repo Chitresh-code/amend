@@ -9,6 +9,7 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.clauses import router as clauses_router
 from app.api.routes.conversations import router as conversations_router
 from app.api.routes.credentials import router as credentials_router
+from app.api.routes.diff import router as diff_router
 from app.api.routes.documents import router as documents_router
 from app.api.routes.embedding_indexes import router as embedding_indexes_router
 from app.api.routes.health import router as health_router
@@ -49,6 +50,7 @@ app.include_router(api_keys_router)
 app.include_router(embedding_indexes_router)
 app.include_router(search_router)
 app.include_router(documents_router)
+app.include_router(diff_router)
 app.include_router(clauses_router)
 app.include_router(models_router)
 app.include_router(query_router)
