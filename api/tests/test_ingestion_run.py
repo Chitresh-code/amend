@@ -130,6 +130,7 @@ def _seed_document_node(driver, document_id: str, *, reference_number: str | Non
         source_url="https://rbidocs.rbi.org.in/rdocs/notification/PDFs/test.PDF",
         checksum="deadbeef",
         clauses=[],
+        clause_references=[],
     )
 
 

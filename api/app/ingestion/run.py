@@ -9,9 +9,8 @@ from playwright.sync_api import Browser, sync_playwright
 
 from app.config import settings
 from app.graph.db import get_driver
-from app.ingestion.clauses import segment_clauses
+from app.ingestion.clauses import ClauseRecord, segment_clauses
 from app.ingestion.graph_writer import (
-    ClauseRecord,
     DocumentRelationship,
     write_document_graph,
     write_document_relationship,
@@ -24,6 +23,7 @@ from app.ingestion.loaders.fetch import fetch_document, fetch_html
 from app.ingestion.parser import ParsedPage, parse_pdf
 from app.ingestion.references import (
     ExtractedReference,
+    extract_clause_references,
     extract_reference_number,
     extract_referenced_documents,
     parse_relationship_type,
@@ -287,6 +287,7 @@ def _ingest_one(
         source_url=pdf_url,
         checksum=fetched.checksum,
         clauses=clauses,
+        clause_references=extract_clause_references(clauses),
     )
 
     # References that resolve to an already-ingested document produce a

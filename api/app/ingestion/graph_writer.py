@@ -3,7 +3,8 @@ from datetime import date
 
 from neo4j import Driver, ManagedTransaction
 
-from app.ingestion.references import RelationshipType
+from app.ingestion.clauses import ClauseRecord
+from app.ingestion.references import ClauseReference, RelationshipType
 
 # DATA_MODEL.md §2.1: Document/Clause node properties mirror the Postgres row
 # for the same id. Only what's actually populated during ingestion today is
@@ -34,16 +35,15 @@ SET c.clause_number = clause.clause_number,
     c.effective_until = null,
     c.status = 'active'
 MERGE (d)-[:CONTAINS]->(c)
+WITH DISTINCT d
+UNWIND $clause_references AS ref
+MATCH (a:Clause {clause_id: ref.source_clause_id})
+MATCH (b:Clause {clause_id: ref.target_clause_id})
+MERGE (a)-[rel:REFERENCES]->(b)
+SET rel.extraction_method = 'explicit_reference',
+    rel.confidence = ref.confidence,
+    rel.review_status = 'automatic'
 """
-
-
-@dataclass
-class ClauseRecord:
-    clause_id: str
-    clause_number: str
-    heading: str | None
-    text: str
-    page_number: int
 
 
 def _write(
@@ -58,6 +58,7 @@ def _write(
     source_url: str,
     checksum: str,
     clauses: list[ClauseRecord],
+    clause_references: list[ClauseReference],
 ) -> None:
     tx.run(
         _WRITE_DOCUMENT_GRAPH,
@@ -79,6 +80,14 @@ def _write(
             }
             for clause in clauses
         ],
+        clause_references=[
+            {
+                "source_clause_id": ref.source_clause_id,
+                "target_clause_id": ref.target_clause_id,
+                "confidence": ref.confidence,
+            }
+            for ref in clause_references
+        ],
     )
 
 
@@ -94,6 +103,7 @@ def write_document_graph(
     source_url: str,
     checksum: str,
     clauses: list[ClauseRecord],
+    clause_references: list[ClauseReference],
 ) -> None:
     with driver.session() as session:
         session.execute_write(
@@ -107,6 +117,7 @@ def write_document_graph(
             source_url=source_url,
             checksum=checksum,
             clauses=clauses,
+            clause_references=clause_references,
         )
 
 

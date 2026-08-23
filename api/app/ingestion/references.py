@@ -2,6 +2,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal, cast
 
+from app.ingestion.clauses import ClauseRecord
 from app.ingestion.parser import ParsedPage
 
 RelationshipType = Literal["AMENDS", "SUPERSEDES", "CLARIFIES", "CONSOLIDATES", "WITHDRAWS"]
@@ -98,4 +99,56 @@ def extract_referenced_documents(text: str) -> list[ExtractedReference]:
     return [
         ExtractedReference(reference_number=ref, relationship_type=rel, confidence=confidence)
         for (ref, rel), confidence in best.items()
+    ]
+
+
+# Only "para"/"paragraph"/"sub-paragraph" are used as cue words, not "clause" -
+# the one "clause N" match found in the real SEBI fixture ("Clause 3(b) of
+# Schedule II of SEBI (Intermediaries) Regulations, 2008") cites an external
+# regulation, not a clause of the document being ingested, and a bare small
+# integer like "3" is exactly the kind of number likely to collide with a
+# real clause_number in the same document.
+_CLAUSE_REFERENCE_CUE_RE = re.compile(
+    r"\b(?:sub-)?para(?:graph)?s?\s+(?P<number>(?:[A-Z]\.)?\d+(?:\.\d+)*)\b",
+    re.I,
+)
+# Lower than document-level confidence (0.8-0.9): this is a newer heuristic
+# with a smaller number space (clause numbers are short and more collision-
+# prone than reference numbers), calibrated against the two real fixtures
+# available at the time this was written - revisit once a fuller corpus run
+# surfaces the real failure shapes, same caveat as _REFERENCE_NUMBER_RE.
+_CLAUSE_REFERENCE_CONFIDENCE = 0.7
+_CROSS_DOCUMENT_GUARD_CHARS = 80
+
+
+@dataclass
+class ClauseReference:
+    source_clause_id: str
+    target_clause_id: str
+    confidence: float
+
+
+def extract_clause_references(clauses: list[ClauseRecord]) -> list[ClauseReference]:
+    """Matches cue phrases like "para 5.1" against this document's own
+    clause_numbers only - a match against a number that isn't a real
+    clause_number of this document, or a match immediately followed by a
+    reference-number-shaped token ("para 5.1 of Circular RBI/...", i.e. a
+    cross-document reference), is dropped rather than guessed at."""
+    by_number = {clause.clause_number: clause.clause_id for clause in clauses}
+    found: dict[tuple[str, str], float] = {}
+
+    for clause in clauses:
+        for match in _CLAUSE_REFERENCE_CUE_RE.finditer(clause.text):
+            target_clause_id = by_number.get(match.group("number"))
+            if target_clause_id is None or target_clause_id == clause.clause_id:
+                continue
+            tail = clause.text[match.end() : match.end() + _CROSS_DOCUMENT_GUARD_CHARS]
+            if _REFERENCE_NUMBER_RE.search(tail):
+                continue
+            key = (clause.clause_id, target_clause_id)
+            found[key] = max(_CLAUSE_REFERENCE_CONFIDENCE, found.get(key, 0.0))
+
+    return [
+        ClauseReference(source_clause_id=source, target_clause_id=target, confidence=confidence)
+        for (source, target), confidence in found.items()
     ]
