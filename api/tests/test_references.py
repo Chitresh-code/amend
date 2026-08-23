@@ -1,7 +1,10 @@
 import pytest
 
+from app.ingestion.clauses import ClauseRecord
 from app.ingestion.parser import ParsedPage
 from app.ingestion.references import (
+    ClauseReference,
+    extract_clause_references,
     extract_reference_number,
     extract_referenced_documents,
     parse_relationship_type,
@@ -94,3 +97,110 @@ def test_parse_relationship_type_accepts_known_values(raw):
 def test_parse_relationship_type_rejects_unknown_value():
     with pytest.raises(ValueError):
         parse_relationship_type("REFERENCES")
+
+
+def test_extract_clause_references_matches_para_cue_against_own_clause_numbers():
+    clauses = [
+        ClauseRecord(
+            clause_id="rbi:test#0",
+            clause_number="5.1",
+            heading="Application",
+            text="An application shall be submitted as per this paragraph.",
+            page_number=1,
+        ),
+        ClauseRecord(
+            clause_id="rbi:test#1",
+            clause_number="5.2",
+            heading="Documentation",
+            text="The intermediary shall submit the documents referred to in para 5.1 above.",
+            page_number=1,
+        ),
+    ]
+
+    extracted = extract_clause_references(clauses)
+
+    assert extracted == [
+        ClauseReference(
+            source_clause_id="rbi:test#1", target_clause_id="rbi:test#0", confidence=0.7
+        )
+    ]
+
+
+def test_extract_clause_references_excludes_self_reference():
+    clauses = [
+        ClauseRecord(
+            clause_id="rbi:test#0",
+            clause_number="5.1",
+            heading="Application",
+            text="As stated in para 5.1, applications must be filed within 30 days.",
+            page_number=1,
+        )
+    ]
+
+    assert extract_clause_references(clauses) == []
+
+
+def test_extract_clause_references_ignores_numbers_without_a_matching_clause():
+    clauses = [
+        ClauseRecord(
+            clause_id="rbi:test#0",
+            clause_number="5.1",
+            heading="Application",
+            text="We do not incur disqualifications mentioned in para 9.9 of Schedule II.",
+            page_number=1,
+        )
+    ]
+
+    assert extract_clause_references(clauses) == []
+
+
+def test_extract_clause_references_excludes_cross_document_citations():
+    clauses = [
+        ClauseRecord(
+            clause_id="rbi:test#0",
+            clause_number="5.1",
+            heading="Scope",
+            text="Original text.",
+            page_number=1,
+        ),
+        ClauseRecord(
+            clause_id="rbi:test#1",
+            clause_number="5.2",
+            heading="Cross-reference",
+            text="See para 5.1 of Circular RBI/FED/2016-17/12 for further detail.",
+            page_number=1,
+        ),
+    ]
+
+    assert extract_clause_references(clauses) == []
+
+
+def test_extract_clause_references_from_real_sebi_fixture_wording():
+    clauses = [
+        ClauseRecord(
+            clause_id="sebi:test#0",
+            clause_number="5.1",
+            heading="Approval",
+            text="The intermediary shall obtain prior approval from SEBI.",
+            page_number=1,
+        ),
+        ClauseRecord(
+            clause_id="sebi:test#1",
+            clause_number="5.2.4.1",
+            heading="NCLT Order",
+            text=(
+                "In case of an order of NCLT, the intermediary shall submit an online "
+                "application in terms of para 5.1 of this circular along with the "
+                "following documents to SEBI for final approval."
+            ),
+            page_number=2,
+        ),
+    ]
+
+    extracted = extract_clause_references(clauses)
+
+    assert extracted == [
+        ClauseReference(
+            source_clause_id="sebi:test#1", target_clause_id="sebi:test#0", confidence=0.7
+        )
+    ]

@@ -296,6 +296,8 @@ Holds a document-level relationship (§2.2) whose target `reference_number` didn
 (:Clause)-[:RELATES_TO]->(:RegulatoryConcept)
 ```
 
+Of the clause-level types, only `REFERENCES` is implemented, and only for intra-document cross-references: a clause citing another clause number of the *same* document (e.g. "in terms of para 5.1 of this circular"), matched against that document's own `clause_number`s and written with `extraction_method: explicit_reference`. Cross-document clause references don't appear cleanly in the two real fixtures available at the time this was written: the closest real signal is footnote-style provenance ("Substituted pursuant to the issuance of Circular X dated Y"), which names the document that caused an amendment but never the specific clause of it, so it can't honestly become a `Clause->Clause` edge. `AMENDS_CLAUSE`, `SUPERSEDES_CLAUSE`, and `POTENTIALLY_CONTRADICTS` stay unimplemented pending a fuller corpus with a stronger cross-document clause-level signal.
+
 Every automatically-inferred relationship (all except `ISSUES` and `CONTAINS`, which come directly from ingestion metadata) carries the provenance properties from PRD §15:
 
 ```text

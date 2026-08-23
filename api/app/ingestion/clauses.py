@@ -29,6 +29,15 @@ class RawClause:
         return "\n".join(self.text_lines).strip()
 
 
+@dataclass
+class ClauseRecord:
+    clause_id: str
+    clause_number: str
+    heading: str | None
+    text: str
+    page_number: int
+
+
 def _depth(clause_number: str) -> int:
     numeric_part = clause_number[2:] if clause_number[1:2] == "." else clause_number
     return len(numeric_part.rstrip(".").split("."))

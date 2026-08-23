@@ -1,15 +1,23 @@
 from datetime import date
 
+from app.ingestion.clauses import ClauseRecord
 from app.ingestion.graph_writer import (
-    ClauseRecord,
     DocumentRelationship,
     write_document_graph,
     write_document_relationship,
     write_document_relationships,
 )
+from app.ingestion.references import ClauseReference
 
 
-def _write(driver, document_id: str, clauses: list[ClauseRecord], *, regulator: str = "RBI"):
+def _write(
+    driver,
+    document_id: str,
+    clauses: list[ClauseRecord],
+    *,
+    regulator: str = "RBI",
+    clause_references: list[ClauseReference] | None = None,
+):
     write_document_graph(
         driver,
         document_id=document_id,
@@ -21,6 +29,7 @@ def _write(driver, document_id: str, clauses: list[ClauseRecord], *, regulator: 
         source_url="https://rbidocs.rbi.org.in/rdocs/notification/PDFs/test.PDF",
         checksum="deadbeef",
         clauses=clauses,
+        clause_references=clause_references or [],
     )
 
 
@@ -220,3 +229,92 @@ def test_write_document_relationship_does_not_clear_other_relationships(neo4j_dr
         ).single()
         assert added is not None
         assert added["target"] == "rbi:target-3b"
+
+
+def test_write_document_graph_creates_clause_reference_edge(neo4j_driver):
+    clauses = [
+        ClauseRecord(
+            clause_id="rbi:test-5#0",
+            clause_number="5.1",
+            heading="Scope",
+            text="...",
+            page_number=1,
+        ),
+        ClauseRecord(
+            clause_id="rbi:test-5#1",
+            clause_number="5.2",
+            heading="Application",
+            text="See para 5.1 above.",
+            page_number=1,
+        ),
+    ]
+
+    _write(
+        neo4j_driver,
+        "rbi:test-5",
+        clauses,
+        clause_references=[
+            ClauseReference(
+                source_clause_id="rbi:test-5#1", target_clause_id="rbi:test-5#0", confidence=0.7
+            )
+        ],
+    )
+
+    with neo4j_driver.session() as session:
+        edge = session.run(
+            "MATCH (:Clause {clause_id: 'rbi:test-5#1'})-[r:REFERENCES]->"
+            "(t:Clause {clause_id: 'rbi:test-5#0'}) "
+            "RETURN r.extraction_method AS method, r.confidence AS confidence, "
+            "r.review_status AS review_status"
+        ).single()
+        assert edge is not None
+        assert edge["method"] == "explicit_reference"
+        assert edge["confidence"] == 0.7
+        assert edge["review_status"] == "automatic"
+
+
+def test_reingesting_clears_stale_clause_reference_edges(neo4j_driver):
+    first_clauses = [
+        ClauseRecord(
+            clause_id="rbi:test-6#0",
+            clause_number="5.1",
+            heading="Scope",
+            text="...",
+            page_number=1,
+        ),
+        ClauseRecord(
+            clause_id="rbi:test-6#1",
+            clause_number="5.2",
+            heading="Application",
+            text="See para 5.1 above.",
+            page_number=1,
+        ),
+    ]
+    _write(
+        neo4j_driver,
+        "rbi:test-6",
+        first_clauses,
+        clause_references=[
+            ClauseReference(
+                source_clause_id="rbi:test-6#1", target_clause_id="rbi:test-6#0", confidence=0.7
+            )
+        ],
+    )
+
+    second_clauses = [
+        ClauseRecord(
+            clause_id="rbi:test-6#0-v2",
+            clause_number="5.1",
+            heading="Scope",
+            text="...",
+            page_number=1,
+        )
+    ]
+    _write(neo4j_driver, "rbi:test-6", second_clauses)
+
+    with neo4j_driver.session() as session:
+        stale = session.run(
+            "MATCH ()-[r:REFERENCES]->() WHERE startNode(r).clause_id STARTS WITH "
+            "'rbi:test-6' RETURN r"
+        ).single()
+        assert stale is None
