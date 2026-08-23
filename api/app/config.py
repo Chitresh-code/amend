@@ -39,6 +39,10 @@ class Settings(BaseSettings):
 
     telemetry_retention_days: int = 7
 
+    # ADR 0001: bounded window, not summarization. Number of most recent
+    # turns passed into query understanding as follow-up context.
+    conversation_context_turns: int = 5
+
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
