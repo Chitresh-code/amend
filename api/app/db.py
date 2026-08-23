@@ -29,3 +29,8 @@ async def get_connection() -> AsyncIterator[AsyncConnection]:
     assert _pool is not None, "connection pool not open; call open_pool() first"
     async with _pool.connection() as conn:
         yield conn
+
+
+def get_pool() -> AsyncConnectionPool:
+    assert _pool is not None, "connection pool not open; call open_pool() first"
+    return _pool

@@ -36,7 +36,7 @@ Monorepo:
 ## Getting started
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/Chitresh-code/amend
 cd amend
 cp .env.example .env   # fill in database, redis, and encryption-key settings
 docker compose up

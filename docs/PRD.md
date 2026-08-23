@@ -1453,13 +1453,21 @@ Returns:
 GET /health
 ```
 
-Should report availability of:
+Reports availability of the storage/cache Amend itself is directly responsible for keeping reachable: the API process, PostgreSQL, Neo4j, and Redis (the session store, §72). `embedding service` and `model service` are not checked here: under BYOK (§70) both are per-request caller credentials, not standalone services this deployment runs or could meaningfully probe outside a request; a provider outage surfaces as a `POST /v1/query` error (§70.2's `424`), not a health-check dimension. Response:
 
-* API,
-* PostgreSQL,
-* Neo4j,
-* embedding service,
-* model service where relevant.
+```json
+{
+  "status": "ok",
+  "checks": {
+    "api": { "status": "ok", "detail": null },
+    "postgres": { "status": "ok", "detail": null },
+    "neo4j": { "status": "ok", "detail": null },
+    "redis": { "status": "ok", "detail": null }
+  }
+}
+```
+
+`status` is `"degraded"`, and the response is `503`, if any check reports `"error"` (with `detail` carrying the underlying exception message). Unauthenticated: infra probes (load balancer / container orchestrator liveness checks) can't present a session or API key.
 
 ---
 
@@ -2437,7 +2445,7 @@ Request:
 }
 ```
 
-`model_id` must be one of the provider's known model IDs (`GET /v1/models`). A credential is scoped to `(user_id, provider)`, not `(user_id, provider, model_id)` (§1.5's `UNIQUE (user_id, provider)`): submitting a new `model_id` for a provider that already has a credential updates that credential's `model_id` and key rather than creating a second row, since a caller has exactly one stored key per provider.
+`model_id` is caller-supplied free text, not validated against a catalog Amend maintains: see ADR 0004 for why. An invalid or unavailable `model_id` surfaces as an error from the provider itself the first time it's actually called (`POST /v1/query`), not at credential-creation time. A credential is scoped to `(user_id, provider)`, not `(user_id, provider, model_id)` (§1.5's `UNIQUE (user_id, provider)`): submitting a new `model_id` for a provider that already has a credential updates that credential's `model_id` and key rather than creating a second row, since a caller has exactly one stored key per provider.
 
 `base_url` is optional and routes `provider`'s calls to an OpenAI-compatible host other than that provider's own default, for example OpenRouter:
 
@@ -2493,7 +2501,7 @@ Storage rules:
 
 * The submitted key is encrypted at rest (envelope encryption, AES-GCM via `cryptography.fernet`) using a master key (`CREDENTIAL_ENCRYPTION_KEY`) held only in the deployment's secret store, never in the database. See [docs/DATA_MODEL.md](./DATA_MODEL.md) for the `model_credentials` table.
 * A credential is scoped to exactly one `(user_id, provider)` pair (§72), regardless of whether the request that added it came in via a session cookie or an API key. Amend decrypts it in memory for the duration of a single request and never writes the decrypted value to logs, telemetry, or error messages.
-* `GET /v1/models` returns, for the authenticated caller, the supported providers and whether that caller has a credential configured for each (`configured: true/false`) plus each provider's known model IDs, so the UI can populate a selection control and prompt for missing credentials.
+* `GET /v1/models` returns, for the authenticated caller, the supported providers and whether that caller has a credential configured for each (`configured: true/false`, plus the stored `model_id`/`key_suffix`/`base_url`/`is_default` when configured), so the UI can populate a selection control and prompt for missing credentials. It does not return a catalog of valid model IDs per provider (ADR 0004): the model selection control is free text, validated only by the provider's own response the first time it's actually called.
 * If `POST /v1/query` specifies a provider the caller has not configured, the API returns `424 Failed Dependency` with a message directing them to `POST /v1/credentials`, not a fallback to any other provider.
 
 ## 70.3 Model factory
