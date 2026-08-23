@@ -68,6 +68,28 @@ def _seed_clauses(db_conn) -> None:
         )
 
 
+def _seed_graph(neo4j_driver) -> None:
+    with neo4j_driver.session() as session:
+        session.run(
+            "MERGE (d1:Document {document_id: 'rbi:search-1'}) SET d1.title = 'RBI doc' "
+            "MERGE (d2:Document {document_id: 'rbi:search-2'}) SET d2.title = 'RBI newer doc' "
+            "MERGE (d1)-[r:AMENDS]->(d2) "
+            "SET r.confidence = 0.85, r.extraction_method = 'explicit_reference', "
+            "    r.review_status = 'automatic'"
+        )
+        session.run(
+            "MERGE (a:Clause {clause_id: 'rbi:search-1:0'}) "
+            "SET a.document_id = 'rbi:search-1', a.clause_number = '1', a.heading = 'Close match', "
+            "    a.text = 'closest text' "
+            "MERGE (b:Clause {clause_id: 'rbi:search-1:1'}) "
+            "SET b.document_id = 'rbi:search-1', b.clause_number = '2', b.heading = 'Far match', "
+            "    b.text = 'far text' "
+            "MERGE (a)-[rel:REFERENCES]->(b) "
+            "SET rel.confidence = 0.7, rel.extraction_method = 'explicit_reference', "
+            "    rel.review_status = 'automatic'"
+        )
+
+
 def _use_fake_embedder(monkeypatch, vector: list[float]) -> None:
     monkeypatch.setattr(settings, "ingestion_embedding_provider", "openai")
     monkeypatch.setattr(settings, "ingestion_embedding_model_id", "text-embedding-3-large")
@@ -211,3 +233,55 @@ def test_search_rejects_empty_query(client, seed_user):
     headers = _login(client, seed_user)
     resp = client.post("/v1/search", json={"query": ""}, headers=headers)
     assert resp.status_code == 422
+
+
+def test_search_without_expand_graph_returns_no_document_relationships(
+    client, seed_user, db_conn, monkeypatch
+):
+    headers = _login(client, seed_user)
+    _seed_ready_index(db_conn)
+    _seed_clauses(db_conn)
+    _use_fake_embedder(monkeypatch, _vector(first=1.0))
+
+    resp = client.post("/v1/search", json={"query": "requirements"}, headers=headers)
+
+    assert resp.status_code == 200
+    assert resp.json()["document_relationships"] == []
+    assert all(r["source"] == "vector" for r in resp.json()["results"])
+
+
+def test_search_with_expand_graph_includes_referenced_clauses_and_document_relationships(
+    client, seed_user, db_conn, neo4j_driver, monkeypatch
+):
+    headers = _login(client, seed_user)
+    _seed_ready_index(db_conn)
+    _seed_clauses(db_conn)
+    _seed_graph(neo4j_driver)
+    _use_fake_embedder(monkeypatch, _vector(first=1.0))
+
+    resp = client.post(
+        "/v1/search",
+        json={"query": "requirements", "top_k": 1, "regulator": "RBI", "expand_graph": True},
+        headers=headers,
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert [r["clause_id"] for r in body["results"]] == ["rbi:search-1:0", "rbi:search-1:1"]
+    assert body["results"][0]["source"] == "vector"
+    graph_result = body["results"][1]
+    assert graph_result["source"] == "graph_reference"
+    assert graph_result["referenced_from"] == "rbi:search-1:0"
+    assert graph_result["score"] == 0.7
+
+    assert body["document_relationships"] == [
+        {
+            "document_id": "rbi:search-1",
+            "relationship_type": "AMENDS",
+            "direction": "outgoing",
+            "related_document_id": "rbi:search-2",
+            "related_document_title": "RBI newer doc",
+            "confidence": 0.85,
+        }
+    ]

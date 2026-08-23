@@ -1,11 +1,10 @@
 import re
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import cast
 
+from app.graph.types import RelationshipType
 from app.ingestion.clauses import ClauseRecord
 from app.ingestion.parser import ParsedPage
-
-RelationshipType = Literal["AMENDS", "SUPERSEDES", "CLARIFIES", "CONSOLIDATES", "WITHDRAWS"]
 
 _RELATIONSHIP_TYPES: frozenset[str] = frozenset(
     {"AMENDS", "SUPERSEDES", "CLARIFIES", "CONSOLIDATES", "WITHDRAWS"}

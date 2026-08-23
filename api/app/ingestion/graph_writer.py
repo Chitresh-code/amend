@@ -3,8 +3,9 @@ from datetime import date
 
 from neo4j import Driver, ManagedTransaction
 
+from app.graph.types import RelationshipType
 from app.ingestion.clauses import ClauseRecord
-from app.ingestion.references import ClauseReference, RelationshipType
+from app.ingestion.references import ClauseReference
 
 # DATA_MODEL.md §2.1: Document/Clause node properties mirror the Postgres row
 # for the same id. Only what's actually populated during ingestion today is
