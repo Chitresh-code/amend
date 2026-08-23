@@ -12,6 +12,14 @@ class SearchRequest(BaseModel):
     embedding_model_id: str | None = None
     expand_graph: bool = False
     as_of_date: date | None = None
+    resolve_supersession: bool = False
+
+
+class SupersessionNotice(BaseModel):
+    relationship_type: Literal["SUPERSEDES", "WITHDRAWS"]
+    related_document_id: str
+    related_document_title: str
+    confidence: float
 
 
 class ClauseSearchResult(BaseModel):
@@ -29,6 +37,12 @@ class ClauseSearchResult(BaseModel):
     score: float
     source: Literal["vector", "graph_reference"] = "vector"
     referenced_from: str | None = None
+    # Always empty unless resolve_supersession is true (PRD §23, Stage 4).
+    # Non-empty means this result's own document has been superseded or
+    # withdrawn by another document - it is historical, not current - but it
+    # is still returned rather than dropped; see resolve_supersession's
+    # docstring for why.
+    superseded_by: list[SupersessionNotice] = Field(default_factory=list)
 
 
 class DocumentRelationship(BaseModel):

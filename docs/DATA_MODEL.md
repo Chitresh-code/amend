@@ -300,6 +300,8 @@ Holds a document-level relationship (§2.2) whose target `reference_number` didn
 
 Of the clause-level types, only `REFERENCES` is implemented, and only for intra-document cross-references: a clause citing another clause number of the *same* document (e.g. "in terms of para 5.1 of this circular"), matched against that document's own `clause_number`s and written with `extraction_method: explicit_reference`. Cross-document clause references don't appear cleanly in the two real fixtures available at the time this was written: the closest real signal is footnote-style provenance ("Substituted pursuant to the issuance of Circular X dated Y"), which names the document that caused an amendment but never the specific clause of it, so it can't honestly become a `Clause->Clause` edge. `AMENDS_CLAUSE`, `SUPERSEDES_CLAUSE`, and `POTENTIALLY_CONTRADICTS` stay unimplemented pending a fuller corpus with a stronger cross-document clause-level signal.
 
+Because clause-level supersession is unimplemented, PRD §23 (Stage 4, supersession resolution) is wired into `POST /v1/search` (PRD §36) against the coarser Document-level signal instead: whether a candidate's document is the target of an incoming `SUPERSEDES` or `WITHDRAWS` edge. `AMENDS` and `CLARIFIES` don't retire their target by definition; `CONSOLIDATES` is ambiguous on that question and is excluded rather than guessed at.
+
 Every automatically-inferred relationship (all except `ISSUES` and `CONTAINS`, which come directly from ingestion metadata) carries the provenance properties from PRD §15:
 
 ```text

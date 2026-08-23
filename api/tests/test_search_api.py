@@ -121,6 +121,17 @@ def _seed_temporal_clauses(db_conn) -> None:
         )
 
 
+def _seed_supersession(neo4j_driver) -> None:
+    with neo4j_driver.session() as session:
+        session.run(
+            "MERGE (old:Document {document_id: 'rbi:search-1'}) SET old.title = 'RBI doc' "
+            "MERGE (new:Document {document_id: 'rbi:search-3'}) SET new.title = 'RBI newest doc' "
+            "MERGE (new)-[r:SUPERSEDES]->(old) "
+            "SET r.confidence = 0.9, r.extraction_method = 'explicit_reference', "
+            "    r.review_status = 'automatic'"
+        )
+
+
 def _use_fake_embedder(monkeypatch, vector: list[float]) -> None:
     monkeypatch.setattr(settings, "ingestion_embedding_provider", "openai")
     monkeypatch.setattr(settings, "ingestion_embedding_model_id", "text-embedding-3-large")
@@ -341,3 +352,47 @@ def test_search_with_expand_graph_includes_referenced_clauses_and_document_relat
             "confidence": 0.85,
         }
     ]
+
+
+def test_search_without_resolve_supersession_leaves_superseded_by_empty(
+    client, seed_user, db_conn, neo4j_driver, monkeypatch
+):
+    headers = _login(client, seed_user)
+    _seed_ready_index(db_conn)
+    _seed_clauses(db_conn)
+    _seed_supersession(neo4j_driver)
+    _use_fake_embedder(monkeypatch, _vector(first=1.0))
+
+    resp = client.post("/v1/search", json={"query": "requirements"}, headers=headers)
+
+    assert resp.status_code == 200
+    assert all(r["superseded_by"] == [] for r in resp.json()["results"])
+
+
+def test_search_with_resolve_supersession_flags_superseded_document(
+    client, seed_user, db_conn, neo4j_driver, monkeypatch
+):
+    headers = _login(client, seed_user)
+    _seed_ready_index(db_conn)
+    _seed_clauses(db_conn)
+    _seed_supersession(neo4j_driver)
+    _use_fake_embedder(monkeypatch, _vector(first=1.0))
+
+    resp = client.post(
+        "/v1/search",
+        json={"query": "requirements", "resolve_supersession": True},
+        headers=headers,
+    )
+
+    assert resp.status_code == 200
+    results = {r["clause_id"]: r for r in resp.json()["results"]}
+    assert results["rbi:search-1:0"]["superseded_by"] == [
+        {
+            "relationship_type": "SUPERSEDES",
+            "related_document_id": "rbi:search-3",
+            "related_document_title": "RBI newest doc",
+            "confidence": 0.9,
+        }
+    ]
+    assert results["rbi:search-1:1"]["superseded_by"] == results["rbi:search-1:0"]["superseded_by"]
+    assert results["sebi:search-1:0"]["superseded_by"] == []
