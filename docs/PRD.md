@@ -1213,7 +1213,7 @@ Potential use cases:
 * custom clients,
 * retrieval inspection.
 
-Requires authentication (§72), the same as every other caller-facing endpoint. Currently wraps Stage 1 of the hybrid retrieval pipeline (§20, vector candidate retrieval) only; graph expansion, temporal validation, and the later pipeline stages (§19) are not yet wired into it.
+Requires authentication (§72), the same as every other caller-facing endpoint. Wraps Stage 1 of the hybrid retrieval pipeline (§20, vector candidate retrieval) always, and Stage 2 (§21, graph expansion) when `expand_graph` is set. Temporal validation, supersession resolution, and the later pipeline stages (§19) are not yet wired into it.
 
 Example request:
 
@@ -1223,11 +1223,14 @@ Example request:
   "top_k": 20,
   "regulator": "RBI",
   "document_type": null,
-  "embedding_model_id": null
+  "embedding_model_id": null,
+  "expand_graph": false
 }
 ```
 
 `embedding_model_id` follows the same rule as `retrieval.embedding_model_id` in `POST /v1/query` (§70.4): omitting it searches the deployment's default `ready` index, and selecting a different one never requires caller-supplied credentials, since the query text is always embedded with the deployment's own `INGESTION_EMBEDDING_*` configuration, not a BYOK credential.
+
+`expand_graph` defaults to `false` so a caller doing pure retrieval inspection gets exactly the Stage 1 candidate set, with no added Neo4j round trip. When `true`, the Stage 1 candidates are expanded (§21) along the two Neo4j relationship types currently populated by ingestion (DATA_MODEL.md §2.2): each candidate clause's `REFERENCES` neighbors (both directions), and each candidate's document's `AMENDS`/`SUPERSEDES`/`CLARIFIES`/`CONSOLIDATES`/`WITHDRAWS` relationships to other documents. `AMENDS_CLAUSE`, `SUPERSEDES_CLAUSE`, `POTENTIALLY_CONTRADICTS`, `APPLIES_TO`, and `RELATES_TO` are not expanded because they are not yet written by ingestion.
 
 Example response:
 
@@ -1241,13 +1244,37 @@ Example response:
       "clause_number": "4.2",
       "heading": "Outsourcing arrangements",
       "text": "Full text of the matched clause.",
-      "score": 0.12
+      "score": 0.12,
+      "source": "vector",
+      "referenced_from": null
+    },
+    {
+      "clause_id": "clause_y",
+      "document_id": "document_x",
+      "clause_number": "4.5",
+      "heading": "Reporting obligations",
+      "text": "Full text of the clause reached via REFERENCES.",
+      "score": 0.8,
+      "source": "graph_reference",
+      "referenced_from": "clause_x"
+    }
+  ],
+  "document_relationships": [
+    {
+      "document_id": "document_x",
+      "relationship_type": "SUPERSEDES",
+      "direction": "incoming",
+      "related_document_id": "document_w",
+      "related_document_title": "Earlier circular superseded by document_x",
+      "confidence": 0.9
     }
   ]
 }
 ```
 
-`score` is cosine distance (lower is closer). `404` if `embedding_model_id` names an index that doesn't exist; `400` if it exists but isn't `ready`; `503` if no default index is configured, or if the resolved index's provider/model doesn't match the deployment's configured embedding credentials.
+`score` means different things depending on `source`: for `"vector"` it is cosine distance (lower is closer); for `"graph_reference"` it is the `REFERENCES` edge's extraction confidence (higher is stronger). The two are not on a comparable scale, so graph-referenced results always sort after every vector result rather than being interleaved by score; producing one merged ranking across both signals is Stage 5 (§24, evidence reranking), not this endpoint. `document_relationships` lists, once per relationship found, the Document-level edges touching any candidate's document; it is always empty unless `expand_graph` is `true`.
+
+`404` if `embedding_model_id` names an index that doesn't exist; `400` if it exists but isn't `ready`; `503` if no default index is configured, or if the resolved index's provider/model doesn't match the deployment's configured embedding credentials.
 
 ---
 

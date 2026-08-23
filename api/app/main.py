@@ -12,6 +12,7 @@ from app.api.routes.embedding_indexes import router as embedding_indexes_router
 from app.api.routes.search import router as search_router
 from app.config import settings
 from app.db import close_pool, open_pool
+from app.graph.db import close_async_driver, open_async_driver
 from app.redis import close_redis, open_redis
 
 
@@ -19,7 +20,9 @@ from app.redis import close_redis, open_redis
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await open_pool()
     open_redis()
+    await open_async_driver()
     yield
+    await close_async_driver()
     await close_redis()
     await close_pool()
 

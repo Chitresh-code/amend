@@ -9,6 +9,7 @@ class SearchRequest(BaseModel):
     regulator: Literal["RBI", "SEBI"] | None = None
     document_type: str | None = None
     embedding_model_id: str | None = None
+    expand_graph: bool = False
 
 
 class ClauseSearchResult(BaseModel):
@@ -17,9 +18,27 @@ class ClauseSearchResult(BaseModel):
     clause_number: str
     heading: str | None
     text: str
+    # For source="vector", cosine distance (lower is closer). For
+    # source="graph_reference", the REFERENCES edge confidence (higher is
+    # stronger) - a different scale, not directly comparable to a vector
+    # result's score. Graph-referenced results are always ordered after every
+    # vector result; combining the two into one ranking is PRD §24 (Stage 5,
+    # evidence reranking), not this endpoint.
     score: float
+    source: Literal["vector", "graph_reference"] = "vector"
+    referenced_from: str | None = None
+
+
+class DocumentRelationship(BaseModel):
+    document_id: str
+    relationship_type: Literal["AMENDS", "SUPERSEDES", "CLARIFIES", "CONSOLIDATES", "WITHDRAWS"]
+    direction: Literal["outgoing", "incoming"]
+    related_document_id: str
+    related_document_title: str
+    confidence: float
 
 
 class SearchResponse(BaseModel):
     embedding_model_id: str
     results: list[ClauseSearchResult]
+    document_relationships: list[DocumentRelationship] = Field(default_factory=list)

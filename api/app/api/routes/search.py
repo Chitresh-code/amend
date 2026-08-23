@@ -6,9 +6,16 @@ from starlette.concurrency import run_in_threadpool
 from app.api.dependencies import AuthenticatedCaller, get_current_caller
 from app.config import settings
 from app.db import get_connection
+from app.graph.db import get_async_driver
 from app.ingestion.embeddings import EmbeddingError, embed_batch
+from app.retrieval.graph_expansion import expand_candidates
 from app.retrieval.vector_search import RetrievalError, search_clauses
-from app.schemas.search import ClauseSearchResult, SearchRequest, SearchResponse
+from app.schemas.search import (
+    ClauseSearchResult,
+    DocumentRelationship,
+    SearchRequest,
+    SearchResponse,
+)
 
 router = APIRouter(prefix="/v1/search", tags=["search"])
 
@@ -90,17 +97,48 @@ async def search(
     except RetrievalError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    results = [
+        ClauseSearchResult(
+            clause_id=match.clause_id,
+            document_id=match.document_id,
+            clause_number=match.clause_number,
+            heading=match.heading,
+            text=match.text,
+            score=match.score,
+        )
+        for match in matches
+    ]
+    document_relationships: list[DocumentRelationship] = []
+
+    if body.expand_graph and matches:
+        expansion = await expand_candidates(get_async_driver(), matches)
+        results.extend(
+            ClauseSearchResult(
+                clause_id=ref.clause_id,
+                document_id=ref.document_id,
+                clause_number=ref.clause_number,
+                heading=ref.heading,
+                text=ref.text,
+                score=ref.confidence,
+                source="graph_reference",
+                referenced_from=ref.from_clause_id,
+            )
+            for ref in expansion.referenced_clauses
+        )
+        document_relationships = [
+            DocumentRelationship(
+                document_id=rel.from_document_id,
+                relationship_type=rel.relationship_type,
+                direction=rel.direction,
+                related_document_id=rel.related_document_id,
+                related_document_title=rel.related_document_title,
+                confidence=rel.confidence,
+            )
+            for rel in expansion.document_relations
+        ]
+
     return SearchResponse(
         embedding_model_id=embedding_model_id,
-        results=[
-            ClauseSearchResult(
-                clause_id=match.clause_id,
-                document_id=match.document_id,
-                clause_number=match.clause_number,
-                heading=match.heading,
-                text=match.text,
-                score=match.score,
-            )
-            for match in matches
-        ],
+        results=results,
+        document_relationships=document_relationships,
     )
