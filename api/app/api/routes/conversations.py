@@ -5,7 +5,12 @@ from psycopg import AsyncConnection
 
 from app.api.dependencies import AuthenticatedCaller, get_current_caller
 from app.db import get_connection
-from app.schemas.conversations import ConversationResponse, ConversationUpdateRequest
+from app.schemas.conversations import (
+    ConversationDetailResponse,
+    ConversationResponse,
+    ConversationTurnResponse,
+    ConversationUpdateRequest,
+)
 
 router = APIRouter(prefix="/v1/conversations", tags=["conversations"])
 
@@ -31,6 +36,45 @@ async def list_conversations(
         )
         for conversation_id, title, pinned, last_active_at in rows
     ]
+
+
+@router.get("/{conversation_id}", response_model=ConversationDetailResponse)
+async def get_conversation(
+    conversation_id: UUID,
+    caller: AuthenticatedCaller = Depends(get_current_caller),
+    conn: AsyncConnection = Depends(get_connection),
+) -> ConversationDetailResponse:
+    row = await (
+        await conn.execute(
+            "SELECT conversation_id, title, pinned, last_active_at FROM conversations "
+            "WHERE user_id = %s AND conversation_id = %s",
+            (caller.user_id, conversation_id),
+        )
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    turn_rows = await (
+        await conn.execute(
+            "SELECT turn_index, question, answer, created_at FROM conversation_turns "
+            "WHERE conversation_id = %s ORDER BY turn_index",
+            (conversation_id,),
+        )
+    ).fetchall()
+
+    conversation_id_out, title, pinned, last_active_at = row
+    return ConversationDetailResponse(
+        conversation_id=str(conversation_id_out),
+        title=title,
+        pinned=pinned,
+        last_active_at=last_active_at,
+        turns=[
+            ConversationTurnResponse(
+                turn_index=turn_index, question=question, answer=answer, created_at=created_at
+            )
+            for turn_index, question, answer, created_at in turn_rows
+        ],
+    )
 
 
 @router.patch("/{conversation_id}", response_model=ConversationResponse)

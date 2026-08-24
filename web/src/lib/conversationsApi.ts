@@ -7,8 +7,23 @@ export interface Conversation {
   last_active_at: string;
 }
 
+export interface ConversationTurn {
+  turn_index: number;
+  question: string;
+  answer: string;
+  created_at: string;
+}
+
+export interface ConversationDetail extends Conversation {
+  turns: ConversationTurn[];
+}
+
 export function listConversations(): Promise<Conversation[]> {
   return apiRequest<Conversation[]>('/v1/conversations');
+}
+
+export function getConversation(conversationId: string): Promise<ConversationDetail> {
+  return apiRequest<ConversationDetail>(`/v1/conversations/${conversationId}`);
 }
 
 export function setConversationPinned(

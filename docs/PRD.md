@@ -2616,6 +2616,26 @@ Returns the authenticated caller's conversations, pinned first, then most recent
 `title` defaults to the first turn's question (truncated); see `PATCH` below to rename.
 
 ```http
+GET /v1/conversations/{conversation_id}
+```
+
+Returns the conversation's turns, in order, so the UI can resume it:
+
+```json
+{
+  "conversation_id": "...",
+  "title": "IT outsourcing rules for NBFCs",
+  "pinned": true,
+  "last_active_at": "2026-08-07T00:00:00Z",
+  "turns": [
+    { "turn_index": 0, "question": "...", "answer": "...", "created_at": "2026-08-07T00:00:00Z" }
+  ]
+}
+```
+
+`turns` carries only the `question`/`answer` text stored in `conversation_turns` (DATA_MODEL.md §1.8), not the citations/confidence of the original `POST /v1/query` response: that detail lives in `query_telemetry`, not duplicated per turn, so a resumed conversation replays past answers as text without re-showing their citations. `404` if the conversation does not exist or does not belong to the authenticated caller; same non-distinguishing behavior as `PATCH`/`DELETE` below.
+
+```http
 PATCH /v1/conversations/{conversation_id}
 ```
 
